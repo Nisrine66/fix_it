@@ -1,0 +1,5 @@
+-- Script SQL d'initialisation des données (seed) pour Supabase / PostgreSQL.
+--
+-- Ce fichier sert à conserver d'éventuelles données de référence ou de test
+-- à insérer manuellement ou via la CLI Supabase (`supabase db reset`).
+-- Aucune donnée n'est insérée pour le moment afin de respecter la base existante.
