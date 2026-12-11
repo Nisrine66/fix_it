@@ -29,6 +29,9 @@ class Demande {
   /// Le chat n'est proposé qu'une fois la demande acceptée.
   bool get peutOuvrirChat => statut == enCours;
 
+  /// L'évaluation n'est proposée qu'une fois l'intervention clôturée.
+  bool get peutEvaluer => statut == cloture;
+
   String get libelleStatut {
     switch (statut) {
       case enAttente:

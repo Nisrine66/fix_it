@@ -31,20 +31,26 @@ class ReservationService {
       final artisanIds = {for (final demande in demandes) demande.artisanId}
           .toList();
 
-      final utilisateurs = await _client
-          .from('utilisateurs')
-          .select('id, nom, photo_profil')
-          .inFilter('id', artisanIds);
-      final liens = await _client
-          .from('artisan_metiers')
-          .select('artisan_id, metier_id')
-          .inFilter('artisan_id', artisanIds);
-      final metiers = await _client
-          .from('metiers')
-          .select('id_metier, nom_metier');
+      final resultats = await Future.wait<List<dynamic>>([
+        _client
+            .from('utilisateurs')
+            .select('id, nom, ville, telephone, photo_profil')
+            .inFilter('id', artisanIds),
+        _client
+            .from('artisan_metiers')
+            .select('artisan_id, metier_id')
+            .inFilter('artisan_id', artisanIds),
+        _client.from('metiers').select('id_metier, nom_metier'),
+      ]);
+
+      final utilisateurs = resultats[0];
+      final liens = resultats[1];
+      final metiers = resultats[2];
 
       final nomParId = <String, String>{};
       final photoParId = <String, String?>{};
+      final villeParId = <String, String?>{};
+      final telParId = <String, String?>{};
       for (final ligne in utilisateurs) {
         final map = Map<String, dynamic>.from(ligne as Map);
         final id = map['id'].toString();
@@ -52,6 +58,10 @@ class ReservationService {
         nomParId[id] = (nom == null || nom.isEmpty) ? 'Artisan' : nom;
         final photo = (map['photo_profil'] as String?)?.trim();
         photoParId[id] = (photo == null || photo.isEmpty) ? null : photo;
+        final ville = (map['ville'] as String?)?.trim();
+        villeParId[id] = (ville == null || ville.isEmpty) ? null : ville;
+        final tel = (map['telephone'] as String?)?.trim();
+        telParId[id] = (tel == null || tel.isEmpty) ? null : tel;
       }
 
       final nomMetierParId = <int, String>{};
@@ -83,6 +93,8 @@ class ReservationService {
             nomsMetiers: List.unmodifiable(
               metiersParArtisan[demande.artisanId] ?? const [],
             ),
+            villeArtisan: villeParId[demande.artisanId],
+            telephoneArtisan: telParId[demande.artisanId],
           ),
       ];
     } on PostgrestException catch (erreur) {

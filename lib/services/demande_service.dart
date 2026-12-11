@@ -77,17 +77,20 @@ class DemandeService {
 
       try {
         await _notifierArtisan(demande, clientId);
-      } catch (erreur) {
-        await _client
-            .from('notifications')
-            .delete()
-            .eq('demande_id', demande.idDemande);
-        await _client
-            .from('demandes')
-            .delete()
-            .eq('id_demande', demande.idDemande)
-            .eq('client_id', clientId);
-        throw erreur;
+      } catch (_) {
+        // Nettoyage si la notification échoue afin d'éviter une demande orpheline.
+        try {
+          await _client
+              .from('notifications')
+              .delete()
+              .eq('demande_id', demande.idDemande);
+          await _client
+              .from('demandes')
+              .delete()
+              .eq('id_demande', demande.idDemande)
+              .eq('client_id', clientId);
+        } catch (_) {}
+        rethrow;
       }
       return demande;
     });
@@ -114,10 +117,12 @@ class DemandeService {
         throw Exception('Seule une demande en attente peut être annulée.');
       }
 
-      // Ces trois tables référencent demandes.id_demande.
-      await _client.from('evaluations').delete().eq('demande_id', idDemande);
-      await _client.from('messages').delete().eq('demande_id', idDemande);
-      await _client.from('notifications').delete().eq('demande_id', idDemande);
+      // Ces trois tables référencent demandes.id_demande : on nettoie si RLS l'autorise.
+      for (final table in const ['evaluations', 'messages', 'notifications']) {
+        try {
+          await _client.from(table).delete().eq('demande_id', idDemande);
+        } on PostgrestException catch (_) {}
+      }
       await _client
           .from('demandes')
           .delete()

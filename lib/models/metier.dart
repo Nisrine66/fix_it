@@ -11,6 +11,21 @@ class Metier {
       nomMetier: (map['nom_metier'] as String?)?.trim() ?? '',
     );
   }
+
+  Map<String, dynamic> toMap() => {
+    'id_metier': idMetier,
+    'nom_metier': nomMetier,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Metier &&
+          runtimeType == other.runtimeType &&
+          idMetier == other.idMetier;
+
+  @override
+  int get hashCode => idMetier.hashCode;
 }
 
 /// Les entiers Postgres (`int8`) arrivent parfois en `int`, parfois en `num`.

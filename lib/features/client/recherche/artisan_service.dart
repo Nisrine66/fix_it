@@ -112,20 +112,24 @@ class ArtisanService {
 
   Future<List<ArtisanResume>> _chargerTous() async {
     _exigerSession();
-    final artisans = await _client
-        .from('artisans')
-        .select('id, description, localisation, disponibilite');
-    final utilisateurs = await _client
-        .from('utilisateurs')
-        .select('id, nom, ville, telephone, photo_profil')
-        .eq('role', 'artisan');
-    final liens = await _client
-        .from('artisan_metiers')
-        .select('artisan_id, metier_id');
-    final metiers = await _client
-        .from('metiers')
-        .select('id_metier, nom_metier');
-    final notes = await _client.from('evaluations').select('artisan_id, note');
+    final resultats = await Future.wait<List<dynamic>>([
+      _client
+          .from('artisans')
+          .select('id, description, localisation, disponibilite'),
+      _client
+          .from('utilisateurs')
+          .select('id, nom, ville, telephone, photo_profil')
+          .eq('role', 'artisan'),
+      _client.from('artisan_metiers').select('artisan_id, metier_id'),
+      _client.from('metiers').select('id_metier, nom_metier'),
+      _client.from('evaluations').select('artisan_id, note'),
+    ]);
+
+    final artisans = resultats[0];
+    final utilisateurs = resultats[1];
+    final liens = resultats[2];
+    final metiers = resultats[3];
+    final notes = resultats[4];
 
     final utilisateurParId = <String, Map<String, dynamic>>{};
     for (final ligne in utilisateurs) {
