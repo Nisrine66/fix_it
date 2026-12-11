@@ -1,0 +1,700 @@
+﻿=== lib\models\demande.dart
+/// Demande de réservation, table `public.demandes`.
+///
+/// Statuts réels : `en_attente`, `en_cours`, `cloture`, `refusee`.
+/// À l'écran, `en_cours` se lit « Confirmée ».
+class Demande {
+  const Demande({
+    required this.idDemande,
+    required this.dateDemande,
+    required this.statut,
+    required this.description,
+    required this.artisanId,
+    required this.clientId,
+  });
+
+  static const String enAttente = 'en_attente';
+  static const String enCours = 'en_cours';
+  static const String cloture = 'cloture';
+  static const String refusee = 'refusee';
+
+  final int idDemande;
+  final DateTime dateDemande;
+  final String statut;
+  final String description;
+  final String artisanId;
+  final String clientId;
+
+  bool get peutAnnuler => statut == enAttente;
+
+  /// Le chat n'est proposé qu'une fois la demande acceptée.
+  bool get peutOuvrirChat => statut == enCours;
+
+  String get libelleStatut {
+    switch (statut) {
+      case enAttente:
+        return 'En attente';
+      case enCours:
+        return 'Confirmée';
+      case refusee:
+        return 'Refusée';
+      case cloture:
+        return 'Clôturée';
+      default:
+        return statut;
+    }
+  }
+
+  factory Demande.fromMap(Map<String, dynamic> map) {
+    final brut = map['date_demande'];
+    return Demande(
+      idDemande: _entier(map['id_demande']),
+      dateDemande: brut == null
+          ? DateTime.now()
+          : DateTime.parse(brut.toString()).toLocal(),
+      statut: (map['statut'] as String?) ?? enAttente,
+      description: (map['description'] ?? '').toString(),
+      artisanId: map['artisan_id'].toString(),
+      clientId: map['client_id'].toString(),
+    );
+  }
+}
+
+int _entier(dynamic valeur) {
+  if (valeur is int) return valeur;
+  if (valeur is num) return valeur.toInt();
+  return int.parse(valeur.toString());
+}
+=== lib\models\reservation.dart
+import 'package:fix_it/models/demande.dart';
+
+/// Une réservation n'a pas de table : c'est une demande, plus les infos
+/// utiles pour la carte (nom, photo, métiers de l'artisan).
+class Reservation {
+  const Reservation({
+    required this.demande,
+    required this.nomArtisan,
+    required this.photoProfil,
+    required this.nomsMetiers,
+  });
+
+  final Demande demande;
+  final String nomArtisan;
+  final String? photoProfil;
+  final List<String> nomsMetiers;
+}
+=== lib\models\metier.dart
+/// Métier, table `public.metiers` (`id_metier`, `nom_metier`).
+class Metier {
+  const Metier({required this.idMetier, required this.nomMetier});
+
+  final int idMetier;
+  final String nomMetier;
+
+  factory Metier.fromMap(Map<String, dynamic> map) {
+    return Metier(
+      idMetier: entierSupabase(map['id_metier']),
+      nomMetier: (map['nom_metier'] as String?)?.trim() ?? '',
+    );
+  }
+}
+
+/// Les entiers Postgres (`int8`) arrivent parfois en `int`, parfois en `num`.
+int entierSupabase(dynamic valeur) {
+  if (valeur is int) return valeur;
+  if (valeur is num) return valeur.toInt();
+  return int.parse(valeur.toString());
+}
+=== lib\services\demande_service.dart
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'package:fix_it/models/demande.dart';
+
+/// Création, lecture et annulation des demandes du client connecté.
+class DemandeService {
+  DemandeService({SupabaseClient? client}) : _clientForce = client;
+
+  final SupabaseClient? _clientForce;
+
+  SupabaseClient get _client {
+    final force = _clientForce;
+    if (force != null) return force;
+    try {
+      return Supabase.instance.client;
+    } catch (_) {
+      throw Exception('Supabase n\'est pas initialisé.');
+    }
+  }
+
+  String _idConnecte() {
+    final id = _client.auth.currentUser?.id;
+    if (id == null) {
+      throw Exception('Vous devez être connecté.');
+    }
+    return id;
+  }
+
+  /// Demandes du client connecté, de la plus récente à la plus ancienne.
+  Future<List<Demande>> listerMesDemandes() {
+    return _appeler(() async {
+      final clientId = await _idClientConnecte();
+      final rows = await _client
+          .from('demandes')
+          .select(
+            'id_demande, date_demande, statut, description, artisan_id, client_id',
+          )
+          .eq('client_id', clientId)
+          .order('date_demande', ascending: false);
+      return [
+        for (final row in rows)
+          Demande.fromMap(Map<String, dynamic>.from(row as Map)),
+      ];
+    });
+  }
+
+  /// Insert dans `demandes` (statut `en_attente`) puis une notification
+  /// pour l'artisan. Si la notification échoue, la demande est retirée.
+  Future<Demande> creerDemande({
+    required String artisanId,
+    required String description,
+  }) {
+    return _appeler(() async {
+      final texte = description.trim();
+      if (artisanId.isEmpty) {
+        throw Exception('Artisan manquant.');
+      }
+      if (texte.isEmpty) {
+        throw Exception('Décrivez votre demande.');
+      }
+
+      final clientId = await _idClientConnecte();
+      await _verifierArtisan(artisanId);
+      final inseree = await _client
+          .from('demandes')
+          .insert({
+            'description': texte,
+            'statut': Demande.enAttente,
+            'artisan_id': artisanId,
+            'client_id': clientId,
+          })
+          .select(
+            'id_demande, date_demande, statut, description, artisan_id, client_id',
+          )
+          .single();
+      final demande = Demande.fromMap(Map<String, dynamic>.from(inseree));
+
+      try {
+        await _notifierArtisan(demande, clientId);
+      } catch (erreur) {
+        await _client
+            .from('notifications')
+            .delete()
+            .eq('demande_id', demande.idDemande);
+        await _client
+            .from('demandes')
+            .delete()
+            .eq('id_demande', demande.idDemande)
+            .eq('client_id', clientId);
+        throw erreur;
+      }
+      return demande;
+    });
+  }
+
+  /// Annule seulement une demande `en_attente`.
+  /// Retire d'abord les lignes qui pointent vers elle, puis la demande.
+  Future<void> annulerDemande(int idDemande) {
+    return _appeler(() async {
+      final clientId = await _idClientConnecte();
+      final ligne = await _client
+          .from('demandes')
+          .select(
+            'id_demande, date_demande, statut, description, artisan_id, client_id',
+          )
+          .eq('id_demande', idDemande)
+          .eq('client_id', clientId)
+          .maybeSingle();
+      if (ligne == null) {
+        throw Exception('Demande introuvable.');
+      }
+      final demande = Demande.fromMap(ligne);
+      if (!demande.peutAnnuler) {
+        throw Exception('Seule une demande en attente peut être annulée.');
+      }
+
+      // Ces trois tables référencent demandes.id_demande.
+      await _client.from('evaluations').delete().eq('demande_id', idDemande);
+      await _client.from('messages').delete().eq('demande_id', idDemande);
+      await _client.from('notifications').delete().eq('demande_id', idDemande);
+      await _client
+          .from('demandes')
+          .delete()
+          .eq('id_demande', idDemande)
+          .eq('client_id', clientId);
+    });
+  }
+
+  /// `demandes.client_id` pointe vers `clients.id`, pas vers `utilisateurs.id`.
+  /// Pour un client, les deux identifiants sont le même uuid.
+  Future<String> _idClientConnecte() async {
+    final authId = _idConnecte();
+    final ligne = await _client
+        .from('clients')
+        .select('id')
+        .eq('id', authId)
+        .maybeSingle();
+    if (ligne == null) {
+      throw Exception('Profil client introuvable.');
+    }
+    return ligne['id'].toString();
+  }
+
+  /// `demandes.artisan_id` et `notifications.artisan_id` pointent vers `artisans.id`.
+  Future<void> _verifierArtisan(String artisanId) async {
+    final ligne = await _client
+        .from('artisans')
+        .select('id')
+        .eq('id', artisanId)
+        .maybeSingle();
+    if (ligne == null) {
+      throw Exception('Artisan introuvable.');
+    }
+  }
+
+  Future<void> _notifierArtisan(Demande demande, String clientId) async {
+    // Le nom est sur `utilisateurs`. `clients` ne contient que id et code_postal.
+    final profil = await _client
+        .from('utilisateurs')
+        .select('nom')
+        .eq('id', clientId)
+        .maybeSingle();
+    final nom = (profil?['nom'] as String?)?.trim();
+    final contenu = (nom == null || nom.isEmpty)
+        ? 'Nouvelle demande'
+        : 'Nouvelle demande de $nom';
+
+    // Notification pour l'artisan : client_id reste vide.
+    // Le client est déjà lié par demandes.client_id.
+    await _client.from('notifications').insert({
+      'contenu': contenu,
+      'lu': false,
+      'demande_id': demande.idDemande,
+      'artisan_id': demande.artisanId,
+    });
+  }
+
+  Future<T> _appeler<T>(Future<T> Function() action) async {
+    try {
+      return await action();
+    } on PostgrestException catch (erreur) {
+      throw Exception(erreur.message);
+    }
+  }
+}
+=== lib\services\reservation_service.dart
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'package:fix_it/models/metier.dart';
+import 'package:fix_it/models/reservation.dart';
+import 'package:fix_it/services/demande_service.dart';
+
+/// Présente les demandes du client comme des réservations (pas de table dédiée).
+class ReservationService {
+  ReservationService({DemandeService? demandes, SupabaseClient? client})
+    : _demandes = demandes ?? DemandeService(client: client),
+      _clientForce = client;
+
+  final DemandeService _demandes;
+  final SupabaseClient? _clientForce;
+
+  SupabaseClient get _client {
+    final force = _clientForce;
+    if (force != null) return force;
+    try {
+      return Supabase.instance.client;
+    } catch (_) {
+      throw Exception('Supabase n\'est pas initialisé.');
+    }
+  }
+
+  Future<List<Reservation>> listerMesReservations() async {
+    try {
+      final demandes = await _demandes.listerMesDemandes();
+      if (demandes.isEmpty) return [];
+
+      final artisanIds = {for (final demande in demandes) demande.artisanId}
+          .toList();
+
+      final utilisateurs = await _client
+          .from('utilisateurs')
+          .select('id, nom, photo_profil')
+          .inFilter('id', artisanIds);
+      final liens = await _client
+          .from('artisan_metiers')
+          .select('artisan_id, metier_id')
+          .inFilter('artisan_id', artisanIds);
+      final metiers = await _client
+          .from('metiers')
+          .select('id_metier, nom_metier');
+
+      final nomParId = <String, String>{};
+      final photoParId = <String, String?>{};
+      for (final ligne in utilisateurs) {
+        final map = Map<String, dynamic>.from(ligne as Map);
+        final id = map['id'].toString();
+        final nom = (map['nom'] as String?)?.trim();
+        nomParId[id] = (nom == null || nom.isEmpty) ? 'Artisan' : nom;
+        final photo = (map['photo_profil'] as String?)?.trim();
+        photoParId[id] = (photo == null || photo.isEmpty) ? null : photo;
+      }
+
+      final nomMetierParId = <int, String>{};
+      for (final ligne in metiers) {
+        final metier = Metier.fromMap(Map<String, dynamic>.from(ligne as Map));
+        if (metier.nomMetier.isNotEmpty) {
+          nomMetierParId[metier.idMetier] = metier.nomMetier;
+        }
+      }
+
+      final metiersParArtisan = <String, List<String>>{};
+      for (final ligne in liens) {
+        final map = Map<String, dynamic>.from(ligne as Map);
+        final artisanId = map['artisan_id'].toString();
+        final nom = nomMetierParId[entierSupabase(map['metier_id'])];
+        if (nom == null) continue;
+        metiersParArtisan.putIfAbsent(artisanId, () => []).add(nom);
+      }
+      for (final noms in metiersParArtisan.values) {
+        noms.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+      }
+
+      return [
+        for (final demande in demandes)
+          Reservation(
+            demande: demande,
+            nomArtisan: nomParId[demande.artisanId] ?? 'Artisan',
+            photoProfil: photoParId[demande.artisanId],
+            nomsMetiers: List.unmodifiable(
+              metiersParArtisan[demande.artisanId] ?? const [],
+            ),
+          ),
+      ];
+    } on PostgrestException catch (erreur) {
+      throw Exception(erreur.message);
+    }
+  }
+}
+=== lib\features\client\recherche\artisan_resume.dart
+import 'package:fix_it/models/metier.dart';
+
+/// Artisan tel qu'il apparaît dans la recherche et sur la fiche détail.
+/// Le modèle `Artisan` de la Personne 1 n'est pas modifié : ceci est un
+/// assemblage lecture seule (utilisateurs + artisans + métiers + note).
+class ArtisanResume {
+  const ArtisanResume({
+    required this.id,
+    required this.nom,
+    required this.ville,
+    required this.telephone,
+    required this.photoProfil,
+    required this.description,
+    required this.localisation,
+    required this.disponibilite,
+    required this.metiers,
+    required this.noteMoyenne,
+    required this.nombreAvis,
+  });
+
+  final String id;
+  final String nom;
+  final String? ville;
+  final String? telephone;
+  final String? photoProfil;
+  final String? description;
+  final String? localisation;
+  final bool disponibilite;
+  final List<Metier> metiers;
+  final double? noteMoyenne;
+  final int nombreAvis;
+
+  bool get estNouveau => noteMoyenne == null || nombreAvis == 0;
+
+  /// « Nouveau » s'il n'y a aucun avis, sinon la moyenne sur une décimale.
+  String get noteAffichee {
+    if (estNouveau || noteMoyenne == null) return 'Nouveau';
+    return noteMoyenne!.toStringAsFixed(1);
+  }
+}
+
+/// Un avis affiché sur la fiche artisan (table `evaluations`).
+class AvisArtisan {
+  const AvisArtisan({
+    required this.note,
+    required this.commentaire,
+    required this.dateEvaluation,
+    required this.nomClient,
+  });
+
+  final double note;
+  final String? commentaire;
+  final DateTime dateEvaluation;
+  final String nomClient;
+}
+=== lib\features\client\recherche\artisan_service.dart
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'package:fix_it/features/client/recherche/artisan_resume.dart';
+import 'package:fix_it/models/metier.dart';
+
+/// Lecture des artisans pour l'écran de recherche et la fiche détail.
+///
+/// Plusieurs select simples, assemblés en Dart : pas de jointure PostgREST
+/// dont le nom dépend des clés étrangères.
+class ArtisanService {
+  ArtisanService({SupabaseClient? client}) : _clientForce = client;
+
+  final SupabaseClient? _clientForce;
+
+  SupabaseClient get _client {
+    final force = _clientForce;
+    if (force != null) return force;
+    try {
+      return Supabase.instance.client;
+    } catch (_) {
+      throw Exception('Supabase n\'est pas initialisé.');
+    }
+  }
+
+  Future<List<Metier>> listerMetiers() {
+    return _appeler(() async {
+      _exigerSession();
+      final rows = await _client
+          .from('metiers')
+          .select('id_metier, nom_metier')
+          .order('nom_metier');
+      final metiers = [
+        for (final row in rows)
+          Metier.fromMap(Map<String, dynamic>.from(row as Map)),
+      ];
+      metiers.removeWhere((metier) => metier.nomMetier.isEmpty);
+      return metiers;
+    });
+  }
+
+  Future<List<ArtisanResume>> listerTous() {
+    return _appeler(_chargerTous);
+  }
+
+  /// Filtre déjà chargé : la saisie du nom ne relance pas le réseau.
+  List<ArtisanResume> filtrer(
+    List<ArtisanResume> artisans, {
+    String nom = '',
+    int? idMetier,
+    String? ville,
+  }) {
+    final recherche = nom.trim().toLowerCase();
+    final villeChoisie = ville?.trim();
+    return [
+      for (final artisan in artisans)
+        if (_correspond(artisan, recherche, idMetier, villeChoisie)) artisan,
+    ];
+  }
+
+  List<String> villesDe(List<ArtisanResume> artisans) {
+    final villes = <String>{
+      for (final artisan in artisans)
+        if (artisan.ville != null && artisan.ville!.isNotEmpty) artisan.ville!,
+    }.toList();
+    villes.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return villes;
+  }
+
+  Future<ArtisanResume> chargerParId(String artisanId) async {
+    final artisans = await listerTous();
+    for (final artisan in artisans) {
+      if (artisan.id == artisanId) return artisan;
+    }
+    throw Exception('Artisan introuvable.');
+  }
+
+  Future<List<AvisArtisan>> listerAvis(String artisanId) {
+    return _appeler(() async {
+      _exigerSession();
+      final rows = await _client
+          .from('evaluations')
+          .select('note, commentaire, date_evaluation, client_id')
+          .eq('artisan_id', artisanId)
+          .order('date_evaluation', ascending: false);
+
+      final clientIds = <String>{
+        for (final row in rows)
+          Map<String, dynamic>.from(row as Map)['client_id'].toString(),
+      }.toList();
+
+      final noms = <String, String>{};
+      if (clientIds.isNotEmpty) {
+        final utilisateurs = await _client
+            .from('utilisateurs')
+            .select('id, nom')
+            .inFilter('id', clientIds);
+        for (final ligne in utilisateurs) {
+          final map = Map<String, dynamic>.from(ligne as Map);
+          final nom = (map['nom'] as String?)?.trim();
+          noms[map['id'].toString()] = (nom == null || nom.isEmpty)
+              ? 'Client'
+              : nom;
+        }
+      }
+
+      return [
+        for (final row in rows)
+          _avis(Map<String, dynamic>.from(row as Map), noms),
+      ];
+    });
+  }
+
+  Future<List<ArtisanResume>> _chargerTous() async {
+    _exigerSession();
+    final artisans = await _client
+        .from('artisans')
+        .select('id, description, localisation, disponibilite');
+    final utilisateurs = await _client
+        .from('utilisateurs')
+        .select('id, nom, ville, telephone, photo_profil')
+        .eq('role', 'artisan');
+    final liens = await _client
+        .from('artisan_metiers')
+        .select('artisan_id, metier_id');
+    final metiers = await _client
+        .from('metiers')
+        .select('id_metier, nom_metier');
+    final notes = await _client.from('evaluations').select('artisan_id, note');
+
+    final utilisateurParId = <String, Map<String, dynamic>>{};
+    for (final ligne in utilisateurs) {
+      final map = Map<String, dynamic>.from(ligne as Map);
+      utilisateurParId[map['id'].toString()] = map;
+    }
+
+    final metierParId = <int, Metier>{};
+    for (final ligne in metiers) {
+      final metier = Metier.fromMap(Map<String, dynamic>.from(ligne as Map));
+      metierParId[metier.idMetier] = metier;
+    }
+
+    final metiersParArtisan = <String, List<Metier>>{};
+    for (final ligne in liens) {
+      final map = Map<String, dynamic>.from(ligne as Map);
+      final metier = metierParId[entierSupabase(map['metier_id'])];
+      if (metier == null || metier.nomMetier.isEmpty) continue;
+      metiersParArtisan
+          .putIfAbsent(map['artisan_id'].toString(), () => [])
+          .add(metier);
+    }
+    for (final liste in metiersParArtisan.values) {
+      liste.sort(
+        (a, b) =>
+            a.nomMetier.toLowerCase().compareTo(b.nomMetier.toLowerCase()),
+      );
+    }
+
+    final sommeParArtisan = <String, double>{};
+    final nombreParArtisan = <String, int>{};
+    for (final ligne in notes) {
+      final map = Map<String, dynamic>.from(ligne as Map);
+      if (map['note'] == null || map['artisan_id'] == null) continue;
+      final id = map['artisan_id'].toString();
+      final note = map['note'] is num
+          ? (map['note'] as num).toDouble()
+          : double.parse(map['note'].toString());
+      sommeParArtisan[id] = (sommeParArtisan[id] ?? 0) + note;
+      nombreParArtisan[id] = (nombreParArtisan[id] ?? 0) + 1;
+    }
+
+    final resumes = <ArtisanResume>[];
+    for (final ligne in artisans) {
+      final map = Map<String, dynamic>.from(ligne as Map);
+      final id = map['id'].toString();
+      final utilisateur = utilisateurParId[id];
+      if (utilisateur == null) continue;
+      final nombre = nombreParArtisan[id] ?? 0;
+      resumes.add(
+        ArtisanResume(
+          id: id,
+          nom: _nom(utilisateur['nom']),
+          ville: _texte(utilisateur['ville']),
+          telephone: _texte(utilisateur['telephone']),
+          photoProfil: _texte(utilisateur['photo_profil']),
+          description: _texte(map['description']),
+          localisation: _texte(map['localisation']),
+          disponibilite: map['disponibilite'] as bool? ?? true,
+          metiers: List.unmodifiable(metiersParArtisan[id] ?? const []),
+          noteMoyenne: nombre == 0 ? null : sommeParArtisan[id]! / nombre,
+          nombreAvis: nombre,
+        ),
+      );
+    }
+    resumes.sort((a, b) => a.nom.toLowerCase().compareTo(b.nom.toLowerCase()));
+    return resumes;
+  }
+
+  bool _correspond(
+    ArtisanResume artisan,
+    String recherche,
+    int? idMetier,
+    String? ville,
+  ) {
+    if (recherche.isNotEmpty &&
+        !artisan.nom.toLowerCase().contains(recherche)) {
+      return false;
+    }
+    if (ville != null && ville.isNotEmpty && artisan.ville != ville) {
+      return false;
+    }
+    if (idMetier != null &&
+        !artisan.metiers.any((metier) => metier.idMetier == idMetier)) {
+      return false;
+    }
+    return true;
+  }
+
+  AvisArtisan _avis(Map<String, dynamic> map, Map<String, String> noms) {
+    final note = map['note'];
+    final brut = map['date_evaluation'];
+    final commentaire = _texte(map['commentaire']);
+    return AvisArtisan(
+      note: note is num ? note.toDouble() : double.parse(note.toString()),
+      commentaire: commentaire,
+      dateEvaluation: brut == null
+          ? DateTime.now()
+          : DateTime.parse(brut.toString()).toLocal(),
+      nomClient: noms[map['client_id'].toString()] ?? 'Client',
+    );
+  }
+
+  String _nom(dynamic valeur) {
+    final texte = _texte(valeur);
+    return texte ?? 'Artisan';
+  }
+
+  void _exigerSession() {
+    if (_client.auth.currentUser == null) {
+      throw Exception('Vous devez être connecté.');
+    }
+  }
+
+  String? _texte(dynamic valeur) {
+    if (valeur == null) return null;
+    final texte = valeur.toString().trim();
+    if (texte.isEmpty) return null;
+    return texte;
+  }
+
+  Future<T> _appeler<T>(Future<T> Function() action) async {
+    try {
+      return await action();
+    } on PostgrestException catch (erreur) {
+      throw Exception(erreur.message);
+    }
+  }
+}
