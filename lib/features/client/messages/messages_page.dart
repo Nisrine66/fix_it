@@ -1,36 +1,13 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/routes/app_routes.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../models/message.dart';
 import '../../../services/message_service.dart';
+import '../../../services/supabase_service.dart';
 
-// ─── Palette ────────────────────────────────────────────────────────────────
-const Color _kBackground = Color(0xFFF7F8FA);
-const Color _kBorder = Color(0xFFEAECEF);
-const Color _kPrimary = Color(0xFFF26522);
-const Color _kPrimaryLight = Color(0xFFFFF3EC);
-const Color _kTextDark = Color(0xFF1F2933);
-const Color _kTextGrey = Color(0xFF6B7280);
-const Color _kFieldBg = Color(0xFFF3F4F6);
-const Color _kOnline = Color(0xFF2E7D32);
-
-// Colonnes de la table `artisans` (à adapter à ton schéma).
-const String _artNom = 'nom';
-const String _artMetier = 'metier';
-const String _artPhoto = 'photo_profile';
-
-const String _mockClientId = 'client-demo';
-
-// ─── Helpers ────────────────────────────────────────────────────────────────
-
-bool get _supabaseReady {
-  try {
-    Supabase.instance.client;
-    return true;
-  } catch (_) {
-    return false;
-  }
-}
+const Color _kOnline = Color(0xFF1E8E5A);
 
 String _two(int n) => n.toString().padLeft(2, '0');
 
@@ -39,7 +16,6 @@ String _hhmm(DateTime d) {
   return '${_two(l.hour)}:${_two(l.minute)}';
 }
 
-/// Heure si aujourd'hui, "Hier", sinon jj/mm.
 String _listTime(DateTime d) {
   final l = d.toLocal();
   final now = DateTime.now();
@@ -51,55 +27,50 @@ String _listTime(DateTime d) {
   return '${_two(l.day)}/${_two(l.month)}';
 }
 
-/// Artisan avec qui le client discute.
-class _Contact {
-  final String id;
-  final String nom;
-  final String metier;
-  final String? photo;
-  final bool enLigne;
-
-  const _Contact({
-    required this.id,
-    required this.nom,
-    required this.metier,
-    this.photo,
-    this.enLigne = false,
-  });
+String _dayHeaderLabel(DateTime d) {
+  final l = d.toLocal();
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(l.year, l.month, l.day);
+  final diff = today.difference(day).inDays;
+  if (diff == 0) return "Aujourd'hui";
+  if (diff == 1) return 'Hier';
+  return '${_two(l.day)}/${_two(l.month)}/${l.year}';
 }
 
-/// Avatar circulaire (photo ou initiale) avec indicateur "en ligne" optionnel.
 class _Avatar extends StatelessWidget {
+  const _Avatar({
+    required this.nom,
+    this.photo,
+    this.radius = 25,
+    this.online = false,
+  });
+
   final String nom;
   final String? photo;
   final double radius;
   final bool online;
 
-  const _Avatar({
-    required this.nom,
-    this.photo,
-    this.radius = 26,
-    this.online = false,
-  });
-
   @override
   Widget build(BuildContext context) {
     final hasPhoto = photo != null && photo!.isNotEmpty;
+    final initial = nom.trim().isNotEmpty ? nom.trim()[0].toUpperCase() : '?';
+
     return Stack(
       clipBehavior: Clip.none,
       children: [
         CircleAvatar(
           radius: radius,
-          backgroundColor: _kPrimaryLight,
-          backgroundImage: hasPhoto ? NetworkImage(photo!) : null,
-          child: hasPhoto
-              ? null
-              : Text(
-            nom.isNotEmpty ? nom[0].toUpperCase() : '?',
+          backgroundColor: AppTheme.lightOrangeSurface,
+          foregroundImage: hasPhoto ? NetworkImage(photo!) : null,
+          onForegroundImageError: hasPhoto ? (_, _) {} : null,
+          child: Text(
+            initial,
             style: TextStyle(
-                color: _kPrimary,
-                fontWeight: FontWeight.bold,
-                fontSize: radius * 0.75),
+              color: AppTheme.primaryOrange,
+              fontWeight: FontWeight.w800,
+              fontSize: radius * 0.72,
+            ),
           ),
         ),
         if (online)
@@ -122,404 +93,518 @@ class _Avatar extends StatelessWidget {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-//  VUE 1 : LISTE DES CONVERSATIONS
+//  VUE 1 : LISTE DES CONVERSATIONS RÉELLES (SUPABASE)
 // ════════════════════════════════════════════════════════════════════════════
 
-/// Page "Messages".
-/// - Sans [idArtisan] : affiche la liste des conversations.
-/// - Avec [idArtisan] : ouvre directement la discussion avec cet artisan.
+/// Page "Messages" du client.
+///
+/// - Sans [idArtisan] ni [idDemande] : affiche les conversations du client
+///   connecté (demandes acceptées ou comportant déjà des messages).
+/// - Avec [idArtisan] / [idDemande] : ouvre directement la discussion liée.
 class MessagesPage extends StatefulWidget {
-  final bool useMockData;
-
-  // Paramètres optionnels pour ouvrir directement une discussion.
-  final String? idArtisan;
-  final String? nomArtisan;
-  final String? metierArtisan;
-  final String? photoArtisan;
-  final int? idDemande;
-
   const MessagesPage({
     super.key,
-    this.useMockData = false,
     this.idArtisan,
     this.nomArtisan,
     this.metierArtisan,
     this.photoArtisan,
     this.idDemande,
+    this.messageService,
   });
+
+  final String? idArtisan;
+  final String? nomArtisan;
+  final String? metierArtisan;
+  final String? photoArtisan;
+  final int? idDemande;
+  final MessageService? messageService;
 
   @override
   State<MessagesPage> createState() => _MessagesPageState();
 }
 
 class _MessagesPageState extends State<MessagesPage> {
-  final _service = MessageService();
-  final _searchCtrl = TextEditingController();
+  late final MessageService _service = widget.messageService ?? MessageService();
+  final TextEditingController _searchCtrl = TextEditingController();
 
-  late final bool _mock;
-  late final String? _userId;
-
+  RealtimeChannel? _channel;
+  List<ClientConversation> _conversations = const [];
   bool _loading = true;
+  bool _unauthenticated = false;
+  String? _error;
   String _query = '';
 
-  List<_Contact> _contacts = [];
-  Map<String, List<Message>> _messagesByContact = {};
+  int? _resolvedDemandeId;
+  bool _resolvingDirect = false;
+
+  String? get _currentUserId => SupabaseService.isInitialized
+      ? SupabaseService.client.auth.currentUser?.id
+      : null;
+
+  bool get _isDirectMode =>
+      widget.idArtisan != null || widget.idDemande != null;
 
   @override
   void initState() {
     super.initState();
-    // Mode démo : explicite, ou automatique si Supabase n'est pas prêt.
-    _mock = widget.useMockData || !_supabaseReady;
-    _userId = _mock ? _mockClientId : Supabase.instance.client.auth.currentUser?.id;
-
-    if (widget.idArtisan == null) _load();
+    if (_isDirectMode) {
+      _initDirectChat();
+    } else {
+      _loadConversations();
+      _subscribeRealtime();
+    }
   }
 
   @override
   void dispose() {
+    final ch = _channel;
+    if (ch != null) {
+      _service.unsubscribe(ch);
+    }
     _searchCtrl.dispose();
     super.dispose();
   }
 
-  // ─── Données ──────────────────────────────────────────────────────────────
+  void _subscribeRealtime() {
+    final uid = _currentUserId;
+    if (uid == null) return;
+    try {
+      _channel = _service.subscribeToMessages(
+        userId: uid,
+        onNewMessage: () {
+          if (mounted) _loadConversations(silent: true);
+        },
+      );
+    } catch (_) {
+      // Temps réel optionnel ; pull-to-refresh reste disponible.
+    }
+  }
 
-  Future<void> _load() async {
-    if (mounted) setState(() => _loading = true);
+  Future<void> _initDirectChat() async {
+    final uid = _currentUserId;
+    if (uid == null) {
+      setState(() {
+        _unauthenticated = true;
+        _loading = false;
+      });
+      return;
+    }
 
-    if (_mock) {
-      await Future.delayed(const Duration(milliseconds: 300));
-      _loadMock();
-      if (mounted) setState(() => _loading = false);
+    if (widget.idDemande != null) {
+      setState(() {
+        _resolvedDemandeId = widget.idDemande;
+        _loading = false;
+      });
+      return;
+    }
+
+    setState(() => _resolvingDirect = true);
+    try {
+      final found = await _service.findDemandeIdForArtisan(
+        clientId: uid,
+        artisanId: widget.idArtisan!,
+      );
+      if (!mounted) return;
+      setState(() {
+        _resolvedDemandeId = found;
+        _resolvingDirect = false;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString().replaceFirst('Exception: ', '');
+        _resolvingDirect = false;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _loadConversations({bool silent = false}) async {
+    if (!silent && mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+        _unauthenticated = false;
+      });
+    }
+
+    final uid = _currentUserId;
+    if (uid == null) {
+      if (!mounted) return;
+      setState(() {
+        _unauthenticated = true;
+        _loading = false;
+      });
       return;
     }
 
     try {
-      final uid = _userId;
-      if (uid == null) throw Exception('Vous devez être connecté.');
-
-      final messages = await _service.getUserMessages(uid);
-
-      // Regroupe les messages par interlocuteur.
-      final grouped = <String, List<Message>>{};
-      for (final m in messages) {
-        final other = m.idExpediteur == uid ? m.idDestinataire : m.idExpediteur;
-        grouped.putIfAbsent(other, () => []).add(m);
-      }
-
-      final infos = await _service.getArtisansInfo(grouped.keys.toList());
-      final contacts = grouped.keys.map((id) {
-        final info = infos[id];
-        return _Contact(
-          id: id,
-          nom: (info?[_artNom] as String?) ?? 'Artisan',
-          metier: (info?[_artMetier] as String?) ?? '',
-          photo: info?[_artPhoto] as String?,
-        );
-      }).toList();
-
+      final list = await _service.getConversations(uid);
       if (!mounted) return;
       setState(() {
-        _messagesByContact = grouped;
-        _contacts = contacts;
+        _conversations = list;
+        _loading = false;
+        _error = null;
       });
     } catch (e) {
-      _snack(e.toString().replaceFirst('Exception: ', ''));
-    } finally {
-      if (mounted) setState(() => _loading = false);
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString().replaceFirst('Exception: ', '');
+        _loading = false;
+      });
     }
   }
 
-  void _loadMock() {
-    final now = DateTime.now();
-    Message m(String from, String to, String text, Duration ago, {bool lu = true}) =>
-        Message(
-          contenu: text,
-          dateMessage: now.subtract(ago),
-          idExpediteur: from,
-          idDestinataire: to,
-          lu: lu,
-        );
-
-    _contacts = const [
-      _Contact(
-          id: 'artisan-1',
-          nom: 'Ahmed Bennani',
-          metier: 'Plombier',
-          enLigne: true),
-      _Contact(id: 'artisan-2', nom: 'Karim Tazi', metier: 'Électricien'),
-      _Contact(
-          id: 'artisan-3',
-          nom: 'Rachid Mansouri',
-          metier: 'Menuisier',
-          enLigne: true),
-    ];
-
-    _messagesByContact = {
-      'artisan-1': [
-        m(_mockClientId, 'artisan-1', 'Bonjour, vous êtes disponible demain ?',
-            const Duration(hours: 3)),
-        m('artisan-1', _mockClientId, 'Bonjour ! Oui, je peux passer vers 10h.',
-            const Duration(hours: 2, minutes: 40), lu: false),
-        m('artisan-1', _mockClientId, "J'apporte le matériel nécessaire pour la fuite.",
-            const Duration(minutes: 25), lu: false),
-      ],
-      'artisan-2': [
-        m(_mockClientId, 'artisan-2', "J'ai besoin de changer le disjoncteur.",
-            const Duration(days: 1, hours: 4)),
-        m('artisan-2', _mockClientId, 'Je vous envoie un devis dans la soirée.',
-            const Duration(days: 1, hours: 2)),
-      ],
-      'artisan-3': [
-        m('artisan-3', _mockClientId, "L'armoire sera prête vendredi, inchallah.",
-            const Duration(days: 3), lu: false),
-      ],
-    };
-  }
-
-  void _snack(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(message),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: Colors.red.shade600,
-      ));
-  }
-
-  Future<void> _openChat(_Contact c) async {
-    final uid = _userId;
+  Future<void> _openConversation(ClientConversation c) async {
+    final uid = _currentUserId;
     if (uid == null) return;
 
     await Navigator.push(
       context,
-      MaterialPageRoute(
+      MaterialPageRoute<void>(
         builder: (_) => ChatDetailPage(
           currentUserId: uid,
-          idArtisan: c.id,
-          nomArtisan: c.nom,
-          metierArtisan: c.metier,
-          photoArtisan: c.photo,
+          demandeId: c.demandeId,
+          idArtisan: c.artisanId,
+          nomArtisan: c.nomArtisan,
+          metierArtisan: c.metierArtisan,
+          photoArtisan: c.photoArtisan,
           enLigne: c.enLigne,
-          useMockData: _mock,
-          mockMessages: _mock ? _messagesByContact[c.id] : null,
-          // En mode démo, on remonte les nouveaux messages pour l'aperçu.
-          onMockChanged: (list) => _messagesByContact[c.id] = list,
+          demandeDescription: c.demandeDescription,
+          messageService: _service,
         ),
       ),
     );
-
-    // Au retour : rafraîchit les aperçus / compteurs.
-    if (!mounted) return;
-    if (_mock) {
-      // Les messages ont été lus dans la discussion.
-      setState(() {
-        _messagesByContact[c.id] = [
-          for (final m in _messagesByContact[c.id] ?? <Message>[])
-            m.idExpediteur == c.id ? m.copyWith(lu: true) : m,
-        ];
-      });
-    } else {
-      _load();
-    }
+    if (mounted) _loadConversations(silent: true);
   }
-
-  // ─── UI ───────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
-    // Vue 2 directe : un artisan est passé en paramètre.
-    if (widget.idArtisan != null) {
-      final uid = _userId;
-      if (uid == null) {
-        return const Scaffold(
-          body: Center(child: Text('Vous devez être connecté.')),
+    if (_isDirectMode) {
+      final uid = _currentUserId;
+      if (_unauthenticated || uid == null) {
+        return _buildScaffoldMessage(
+          title: 'Messages',
+          icon: Icons.lock_outline_rounded,
+          heading: 'Connexion requise',
+          body: 'Veuillez vous connecter pour accéder à la messagerie.',
+          actionLabel: 'Se connecter',
+          onAction: () => Navigator.of(context).pushNamed(AppRoutes.login),
+        );
+      }
+      if (_resolvingDirect || _loading) {
+        return Scaffold(
+          backgroundColor: AppTheme.lightSurface,
+          appBar: AppBar(
+            title: Text(widget.nomArtisan ?? 'Discussion'),
+          ),
+          body: const Center(
+            child: CircularProgressIndicator(color: AppTheme.primaryOrange),
+          ),
+        );
+      }
+      if (_error != null) {
+        return _buildScaffoldMessage(
+          title: widget.nomArtisan ?? 'Discussion',
+          icon: Icons.error_outline_rounded,
+          iconColor: AppTheme.errorColor,
+          heading: 'Chargement impossible',
+          body: _error!,
+          actionLabel: 'Réessayer',
+          onAction: _initDirectChat,
+        );
+      }
+      if (_resolvedDemandeId == null) {
+        return _buildScaffoldMessage(
+          title: widget.nomArtisan ?? 'Discussion',
+          icon: Icons.chat_bubble_outline_rounded,
+          heading: 'Aucune demande liée',
+          body:
+              'Envoyez d\'abord une demande de service à cet artisan pour démarrer une conversation.',
         );
       }
       return ChatDetailPage(
         currentUserId: uid,
-        idArtisan: widget.idArtisan!,
+        demandeId: _resolvedDemandeId!,
+        idArtisan: widget.idArtisan ?? '',
         nomArtisan: widget.nomArtisan ?? 'Artisan',
         metierArtisan: widget.metierArtisan ?? '',
         photoArtisan: widget.photoArtisan,
-        idDemande: widget.idDemande,
-        useMockData: _mock,
-        mockMessages: _mock ? <Message>[] : null,
+        messageService: _service,
       );
     }
 
     return Scaffold(
-      backgroundColor: _kBackground,
+      backgroundColor: AppTheme.lightSurface,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: AppTheme.backgroundWhite,
+        foregroundColor: AppTheme.navyBlue,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: true,
-        title: const Text('Messages',
-            style: TextStyle(
-                color: _kTextDark, fontWeight: FontWeight.bold, fontSize: 18)),
+        title: const Text(
+          'Messages',
+          style: TextStyle(
+            color: AppTheme.navyBlue,
+            fontWeight: FontWeight.w800,
+            fontSize: 18,
+          ),
+        ),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(1),
-          child: Divider(height: 1, color: _kBorder),
+          child: Divider(height: 1, color: AppTheme.lightGrayBorder),
         ),
       ),
-      body: Column(
-        children: [
-          _buildSearch(),
-          Expanded(child: _buildList()),
-        ],
+      body: _buildConversationsBody(),
+    );
+  }
+
+  Widget _buildScaffoldMessage({
+    required String title,
+    required IconData icon,
+    required String heading,
+    required String body,
+    Color iconColor = AppTheme.mutedText,
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
+    return Scaffold(
+      backgroundColor: AppTheme.lightSurface,
+      appBar: AppBar(title: Text(title)),
+      body: _EmptyMessageState(
+        icon: icon,
+        iconColor: iconColor,
+        title: heading,
+        subtitle: body,
+        actionLabel: actionLabel,
+        onAction: onAction,
       ),
+    );
+  }
+
+  Widget _buildConversationsBody() {
+    if (_loading) {
+      return const Center(
+        child: CircularProgressIndicator(color: AppTheme.primaryOrange),
+      );
+    }
+
+    if (_unauthenticated) {
+      return _EmptyMessageState(
+        icon: Icons.lock_outline_rounded,
+        title: 'Connexion requise',
+        subtitle: 'Connectez-vous pour discuter avec vos artisans.',
+        actionLabel: 'Se connecter',
+        onAction: () => Navigator.of(context).pushNamed(AppRoutes.login),
+      );
+    }
+
+    if (_error != null) {
+      return _EmptyMessageState(
+        icon: Icons.error_outline_rounded,
+        iconColor: AppTheme.errorColor,
+        title: 'Impossible de charger vos messages',
+        subtitle: _error!,
+        actionLabel: 'Réessayer',
+        onAction: _loadConversations,
+      );
+    }
+
+    final filtered = _conversations.where((c) {
+      if (_query.isEmpty) return true;
+      return c.nomArtisan.toLowerCase().contains(_query) ||
+          c.metierArtisan.toLowerCase().contains(_query) ||
+          c.demandeDescription.toLowerCase().contains(_query);
+    }).toList();
+
+    return Column(
+      children: [
+        _buildSearch(),
+        Expanded(
+          child: RefreshIndicator(
+            color: AppTheme.primaryOrange,
+            onRefresh: _loadConversations,
+            child: filtered.isEmpty
+                ? ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    children: [
+                      const SizedBox(height: 90),
+                      _EmptyMessageState(
+                        icon: Icons.chat_bubble_outline_rounded,
+                        title: _query.isEmpty
+                            ? 'Aucune conversation'
+                            : 'Aucun résultat',
+                        subtitle: _query.isEmpty
+                            ? 'Vos échanges apparaîtront ici dès qu\'une demande est acceptée ou qu\'un message est envoyé.'
+                            : 'Aucune conversation ne correspond à "$_query".',
+                      ),
+                    ],
+                  )
+                : ListView.builder(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
+                    itemCount: filtered.length,
+                    itemBuilder: (_, i) => Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: _buildConversationCard(filtered[i]),
+                    ),
+                  ),
+          ),
+        ),
+      ],
     );
   }
 
   Widget _buildSearch() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+    return Container(
+      color: AppTheme.backgroundWhite,
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
       child: TextField(
         controller: _searchCtrl,
         onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
         decoration: InputDecoration(
-          hintText: 'Rechercher un artisan...',
-          hintStyle: const TextStyle(color: _kTextGrey, fontSize: 14),
-          prefixIcon: const Icon(Icons.search, color: _kTextGrey),
+          hintText: 'Rechercher un artisan ou une demande...',
+          prefixIcon: const Icon(Icons.search_rounded, color: AppTheme.mutedText),
+          suffixIcon: _query.isNotEmpty
+              ? IconButton(
+                  icon: const Icon(Icons.close_rounded, size: 20),
+                  onPressed: () {
+                    _searchCtrl.clear();
+                    setState(() => _query = '');
+                  },
+                )
+              : null,
           filled: true,
-          fillColor: Colors.white,
+          fillColor: AppTheme.lightSurface,
           contentPadding: const EdgeInsets.symmetric(vertical: 12),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16),
+            borderSide: const BorderSide(color: AppTheme.lightGrayBorder),
+          ),
           enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(24),
-            borderSide: const BorderSide(color: _kBorder),
+            borderRadius: BorderRadius.circular(16),
+            borderSide: const BorderSide(color: AppTheme.lightGrayBorder),
           ),
           focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(24),
-            borderSide: const BorderSide(color: _kPrimary),
+            borderRadius: BorderRadius.circular(16),
+            borderSide:
+                const BorderSide(color: AppTheme.primaryOrange, width: 1.4),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildList() {
-    if (_loading) {
-      return const Center(child: CircularProgressIndicator(color: _kPrimary));
-    }
-
-    // Conversations filtrées, triées par date du dernier message.
-    final items = _contacts.where((c) {
-      final hasMessages = (_messagesByContact[c.id] ?? []).isNotEmpty;
-      return hasMessages && c.nom.toLowerCase().contains(_query);
-    }).toList()
-      ..sort((a, b) {
-        final da = _messagesByContact[a.id]!.last.dateMessage;
-        final db = _messagesByContact[b.id]!.last.dateMessage;
-        return db.compareTo(da);
-      });
-
-    return RefreshIndicator(
-      color: _kPrimary,
-      onRefresh: _load,
-      child: items.isEmpty
-          ? ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        children: const [
-          SizedBox(height: 120),
-          Icon(Icons.chat_bubble_outline, size: 60, color: _kTextGrey),
-          SizedBox(height: 12),
-          Center(
-            child: Text('Aucune conversation',
-                style: TextStyle(
-                    color: _kTextGrey,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600)),
-          ),
-        ],
-      )
-          : ListView.builder(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(16),
-        itemCount: items.length,
-        itemBuilder: (_, i) => Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: _buildConversationCard(items[i]),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildConversationCard(_Contact c) {
-    final msgs = _messagesByContact[c.id]!;
-    final last = msgs.last;
-    final unread =
-        msgs.where((m) => m.idDestinataire == _userId && !m.lu).length;
-    final fromMe = last.idExpediteur == _userId;
+  Widget _buildConversationCard(ClientConversation c) {
+    final last = c.lastMessage;
+    final fromMe = last != null && last.senderId == _currentUserId;
+    final preview = last == null
+        ? 'Démarrer la discussion'
+        : (fromMe ? 'Vous : ${last.contenu}' : last.contenu);
 
     return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(16),
+      color: AppTheme.backgroundWhite,
+      borderRadius: BorderRadius.circular(18),
       child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () => _openChat(c),
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => _openConversation(c),
         child: Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: _kBorder),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: AppTheme.lightGrayBorder),
+            boxShadow: [
+              BoxShadow(
+                color: AppTheme.navyBlue.withValues(alpha: 0.03),
+                blurRadius: 8,
+                offset: const Offset(0, 3),
+              ),
+            ],
           ),
           child: Row(
             children: [
-              _Avatar(nom: c.nom, photo: c.photo, online: c.enLigne),
+              _Avatar(
+                nom: c.nomArtisan,
+                photo: c.photoArtisan,
+                online: c.enLigne,
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(c.nom,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            c.nomArtisan,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 15,
+                              color: AppTheme.navyBlue,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          _listTime(c.lastActivity),
+                          style: const TextStyle(
+                            color: AppTheme.mutedText,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (c.metierArtisan.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        c.metierArtisan,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 15,
-                            color: _kTextDark)),
-                    if (c.metier.isNotEmpty)
-                      Text(c.metier,
-                          style: const TextStyle(color: _kTextGrey, fontSize: 12.5)),
-                    const SizedBox(height: 4),
+                          color: AppTheme.primaryOrange,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                    if (c.demandeDescription.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        c.demandeDescription,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: AppTheme.mutedText,
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 5),
                     Text(
-                      fromMe ? 'Vous : ${last.contenu}' : last.contenu,
+                      preview,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 13.5,
-                        color: unread > 0 ? _kTextDark : _kTextGrey,
+                        color: last == null
+                            ? AppTheme.primaryOrange
+                            : const Color(0xFF4B5563),
                         fontWeight:
-                        unread > 0 ? FontWeight.w600 : FontWeight.normal,
+                            last == null ? FontWeight.w600 : FontWeight.normal,
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(_listTime(last.dateMessage),
-                      style: const TextStyle(color: _kTextGrey, fontSize: 12)),
-                  const SizedBox(height: 8),
-                  if (unread > 0)
-                    Container(
-                      padding:
-                      const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                      constraints: const BoxConstraints(minWidth: 22),
-                      decoration: const BoxDecoration(
-                          color: _kPrimary, shape: BoxShape.rectangle,
-                          borderRadius: BorderRadius.all(Radius.circular(12))),
-                      child: Text('$unread',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.bold)),
-                    )
-                  else
-                    const SizedBox(height: 20),
-                ],
+              const SizedBox(width: 6),
+              const Icon(
+                Icons.chevron_right_rounded,
+                color: AppTheme.mutedText,
               ),
             ],
           ),
@@ -530,72 +615,50 @@ class _MessagesPageState extends State<MessagesPage> {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-//  VUE 2 : ÉCRAN DE DISCUSSION
+//  VUE 2 : ÉCRAN DE DISCUSSION TEMPS RÉEL (SUPABASE STREAM)
 // ════════════════════════════════════════════════════════════════════════════
 
 class ChatDetailPage extends StatefulWidget {
-  final String currentUserId;
-  final String idArtisan;
-  final String nomArtisan;
-  final String metierArtisan;
-  final String? photoArtisan;
-  final bool enLigne;
-  final int? idDemande;
-
-  /// Mode démo : liste locale interactive (aucun appel Supabase).
-  final bool useMockData;
-  final List<Message>? mockMessages;
-  final ValueChanged<List<Message>>? onMockChanged;
-
   const ChatDetailPage({
     super.key,
     required this.currentUserId,
+    required this.demandeId,
     required this.idArtisan,
     required this.nomArtisan,
     this.metierArtisan = '',
     this.photoArtisan,
     this.enLigne = false,
-    this.idDemande,
-    this.useMockData = false,
-    this.mockMessages,
-    this.onMockChanged,
+    this.demandeDescription,
+    this.messageService,
   });
+
+  final String currentUserId;
+  final int demandeId;
+  final String idArtisan;
+  final String nomArtisan;
+  final String metierArtisan;
+  final String? photoArtisan;
+  final bool enLigne;
+  final String? demandeDescription;
+  final MessageService? messageService;
 
   @override
   State<ChatDetailPage> createState() => _ChatDetailPageState();
 }
 
 class _ChatDetailPageState extends State<ChatDetailPage> {
-  final _service = MessageService();
-  final _controller = TextEditingController();
-  final _scroll = ScrollController();
+  late final MessageService _service = widget.messageService ?? MessageService();
+  final TextEditingController _controller = TextEditingController();
+  final ScrollController _scroll = ScrollController();
 
-  late List<Message> _mockList;
-  Stream<List<Message>>? _stream;
-
+  late final Stream<List<Message>> _stream;
   int _lastCount = -1;
-  bool _markingRead = false;
-
-  static const _mockReplies = [
-    "D'accord, merci !",
-    'Je passe vous voir demain matin.',
-    'Pas de souci, je m\'en occupe.',
-    'Parfait, à bientôt.',
-  ];
-  int _replyIndex = 0;
+  bool _sending = false;
 
   @override
   void initState() {
     super.initState();
-    if (widget.useMockData) {
-      _mockList = List.of(widget.mockMessages ?? const []);
-      _scrollToBottom(animate: false);
-    } else {
-      _stream = _service.streamMessages(
-        currentUserId: widget.currentUserId,
-        otherUserId: widget.idArtisan,
-      );
-    }
+    _stream = _service.streamMessages(widget.demandeId);
   }
 
   @override
@@ -605,15 +668,16 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
     super.dispose();
   }
 
-  // ─── Logique ──────────────────────────────────────────────────────────────
-
   void _scrollToBottom({bool animate = true}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scroll.hasClients) return;
       final max = _scroll.position.maxScrollExtent;
       if (animate) {
-        _scroll.animateTo(max,
-            duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+        _scroll.animateTo(
+          max,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOut,
+        );
       } else {
         _scroll.jumpTo(max);
       }
@@ -624,91 +688,54 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(message),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: Colors.red.shade600,
-      ));
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppTheme.errorColor,
+        ),
+      );
   }
 
   Future<void> _send() async {
     final text = _controller.text.trim();
-    if (text.isEmpty) return; // rien à envoyer
+    if (text.isEmpty || _sending) return;
 
-    final message = Message(
-      contenu: text,
-      dateMessage: DateTime.now(),
-      idExpediteur: widget.currentUserId,
-      idDestinataire: widget.idArtisan,
-      idDemande: widget.idDemande,
-    );
-
+    setState(() => _sending = true);
     _controller.clear();
 
-    if (widget.useMockData) {
-      setState(() => _mockList.add(message));
-      widget.onMockChanged?.call(_mockList);
-      _scrollToBottom();
-      _simulateReply();
-      return;
-    }
-
     try {
-      await _service.envoyerMessage(message);
+      await _service.envoyerMessage(
+        demandeId: widget.demandeId,
+        senderId: widget.currentUserId,
+        contenu: text,
+        artisanId: widget.idArtisan,
+      );
       _scrollToBottom();
     } catch (e) {
-      // Remet le texte pour que l'utilisateur puisse réessayer.
-      _controller.text = text;
-      _snack(e.toString().replaceFirst('Exception: ', ''));
-    }
-  }
-
-  /// Réponse automatique de l'artisan (mode démo uniquement).
-  void _simulateReply() {
-    Future.delayed(const Duration(milliseconds: 1500), () {
-      if (!mounted) return;
-      final reply = Message(
-        contenu: _mockReplies[_replyIndex++ % _mockReplies.length],
-        dateMessage: DateTime.now(),
-        idExpediteur: widget.idArtisan,
-        idDestinataire: widget.currentUserId,
-        lu: true,
-      );
-      setState(() => _mockList.add(reply));
-      widget.onMockChanged?.call(_mockList);
-      _scrollToBottom();
-    });
-  }
-
-  /// Marque comme lus les messages entrants (appelé quand le flux en contient).
-  Future<void> _markRead() async {
-    if (_markingRead) return;
-    _markingRead = true;
-    try {
-      await _service.marquerCommeLu(
-        currentUserId: widget.currentUserId,
-        otherUserId: widget.idArtisan,
-      );
-    } catch (_) {
-      // Non bloquant.
+      if (mounted) {
+        _controller.text = text;
+        _snack(e.toString().replaceFirst('Exception: ', ''));
+      }
     } finally {
-      _markingRead = false;
+      if (mounted) setState(() => _sending = false);
     }
   }
-
-  // ─── UI ───────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
+    final desc = widget.demandeDescription?.trim() ?? '';
+
     return Scaffold(
-      backgroundColor: _kBackground,
+      backgroundColor: AppTheme.lightSurface,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: AppTheme.backgroundWhite,
+        foregroundColor: AppTheme.navyBlue,
         elevation: 0,
         scrolledUnderElevation: 0,
         titleSpacing: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: _kTextDark),
+          icon: const Icon(Icons.arrow_back_rounded, color: AppTheme.navyBlue),
           onPressed: () => Navigator.maybePop(context),
         ),
         title: Row(
@@ -716,7 +743,7 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
             _Avatar(
               nom: widget.nomArtisan,
               photo: widget.photoArtisan,
-              radius: 18,
+              radius: 19,
               online: widget.enLigne,
             ),
             const SizedBox(width: 10),
@@ -724,16 +751,25 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(widget.nomArtisan,
+                  Text(
+                    widget.nomArtisan,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppTheme.navyBlue,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 16,
+                    ),
+                  ),
+                  if (widget.metierArtisan.isNotEmpty)
+                    Text(
+                      widget.metierArtisan,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                          color: _kTextDark,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16)),
-                  if (widget.metierArtisan.isNotEmpty)
-                    Text(widget.metierArtisan,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: _kTextGrey, fontSize: 12)),
+                        color: AppTheme.primaryOrange,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -741,11 +777,44 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
         ),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(1),
-          child: Divider(height: 1, color: _kBorder),
+          child: Divider(height: 1, color: AppTheme.lightGrayBorder),
         ),
       ),
       body: Column(
         children: [
+          if (desc.isNotEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+              decoration: const BoxDecoration(
+                color: AppTheme.lightOrangeSurface,
+                border: Border(
+                  bottom: BorderSide(color: AppTheme.lightGrayBorder),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.build_circle_outlined,
+                    size: 16,
+                    color: AppTheme.primaryOrange,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      desc,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppTheme.navyBlue,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Expanded(child: _buildMessagesArea()),
           _buildInputBar(),
         ],
@@ -754,63 +823,86 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
   }
 
   Widget _buildMessagesArea() {
-    // Mode démo : liste locale.
-    if (widget.useMockData) return _buildMessagesList(_mockList);
-
-    // Mode connecté : flux temps réel.
     return StreamBuilder<List<Message>>(
       stream: _stream,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(
-                snapshot.error.toString().replaceFirst('Exception: ', ''),
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: _kTextGrey),
-              ),
-            ),
+          return _EmptyMessageState(
+            icon: Icons.error_outline_rounded,
+            iconColor: AppTheme.errorColor,
+            title: 'Erreur de connexion',
+            subtitle: snapshot.error.toString().replaceFirst('Exception: ', ''),
           );
         }
         if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator(color: _kPrimary));
+          return const Center(
+            child: CircularProgressIndicator(color: AppTheme.primaryOrange),
+          );
         }
 
         final messages = snapshot.data!;
-
-        // Scroll auto quand un nouveau message arrive.
         if (messages.length != _lastCount) {
-          final first = _lastCount == -1;
+          final isFirst = _lastCount == -1;
           _lastCount = messages.length;
-          _scrollToBottom(animate: !first);
+          _scrollToBottom(animate: !isFirst);
         }
 
-        // Marque les messages entrants comme lus.
-        final hasUnread = messages.any(
-                (m) => m.idDestinataire == widget.currentUserId && !m.lu);
-        if (hasUnread) WidgetsBinding.instance.addPostFrameCallback((_) => _markRead());
+        if (messages.isEmpty) {
+          return const _EmptyMessageState(
+            icon: Icons.waving_hand_outlined,
+            iconColor: AppTheme.primaryOrange,
+            title: 'Démarrez la conversation',
+            subtitle:
+                'Envoyez un premier message pour convenir des détails avec votre artisan.',
+          );
+        }
 
-        return _buildMessagesList(messages);
+        return ListView.builder(
+          controller: _scroll,
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
+          itemCount: messages.length,
+          itemBuilder: (_, i) {
+            final msg = messages[i];
+            final prev = i > 0 ? messages[i - 1] : null;
+            final showDayHeader = prev == null ||
+                _dayKey(prev.dateMessage) != _dayKey(msg.dateMessage);
+
+            return Column(
+              children: [
+                if (showDayHeader) _buildDayPill(msg.dateMessage),
+                _buildBubble(msg, msg.senderId == widget.currentUserId),
+              ],
+            );
+          },
+        );
       },
     );
   }
 
-  Widget _buildMessagesList(List<Message> messages) {
-    if (messages.isEmpty) {
-      return const Center(
-        child: Text('Commencez la discussion 👋',
-            style: TextStyle(color: _kTextGrey)),
-      );
-    }
-    return ListView.builder(
-      controller: _scroll,
-      padding: const EdgeInsets.all(16),
-      itemCount: messages.length,
-      itemBuilder: (_, i) {
-        final m = messages[i];
-        return _buildBubble(m, m.idExpediteur == widget.currentUserId);
-      },
+  String _dayKey(DateTime d) {
+    final l = d.toLocal();
+    return '${l.year}-${l.month}-${l.day}';
+  }
+
+  Widget _buildDayPill(DateTime date) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        decoration: BoxDecoration(
+          color: AppTheme.backgroundWhite,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppTheme.lightGrayBorder),
+        ),
+        child: Text(
+          _dayHeaderLabel(date),
+          style: const TextStyle(
+            color: AppTheme.mutedText,
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
     );
   }
 
@@ -825,32 +917,41 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
     return Align(
       alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        constraints:
-        BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.75),
+        margin: const EdgeInsets.only(bottom: 8),
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.of(context).size.width * 0.76,
+        ),
         child: Column(
           crossAxisAlignment:
-          isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+              isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
           children: [
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
-                color: isMine ? _kPrimary : Colors.white,
+                color:
+                    isMine ? AppTheme.primaryOrange : AppTheme.backgroundWhite,
                 borderRadius: radius,
-                border: isMine ? null : Border.all(color: _kBorder),
+                border: isMine
+                    ? null
+                    : Border.all(color: AppTheme.lightGrayBorder),
               ),
               child: Text(
                 m.contenu,
                 style: TextStyle(
-                  color: isMine ? Colors.white : _kTextDark,
+                  color: isMine ? Colors.white : AppTheme.navyBlue,
                   fontSize: 14.5,
-                  height: 1.3,
+                  height: 1.35,
                 ),
               ),
             ),
             const SizedBox(height: 3),
-            Text(_hhmm(m.dateMessage),
-                style: const TextStyle(color: _kTextGrey, fontSize: 10.5)),
+            Text(
+              _hhmm(m.dateMessage),
+              style: const TextStyle(
+                color: AppTheme.mutedText,
+                fontSize: 10.5,
+              ),
+            ),
           ],
         ),
       ),
@@ -860,11 +961,8 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
   Widget _buildInputBar() {
     return Container(
       decoration: const BoxDecoration(
-        color: Colors.white,
-        boxShadow: [
-          BoxShadow(
-              color: Color(0x14000000), blurRadius: 8, offset: Offset(0, -2)),
-        ],
+        color: AppTheme.backgroundWhite,
+        border: Border(top: BorderSide(color: AppTheme.lightGrayBorder)),
       ),
       child: SafeArea(
         top: false,
@@ -879,34 +977,139 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
                   minLines: 1,
                   maxLines: 4,
                   textCapitalization: TextCapitalization.sentences,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: (_) => _send(),
                   decoration: InputDecoration(
                     hintText: 'Écrire un message...',
-                    hintStyle: const TextStyle(color: _kTextGrey, fontSize: 14),
+                    hintStyle: const TextStyle(
+                      color: AppTheme.mutedText,
+                      fontSize: 14,
+                    ),
                     filled: true,
-                    fillColor: _kFieldBg,
-                    contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    fillColor: AppTheme.lightSurface,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 11,
+                    ),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(24),
                       borderSide: BorderSide.none,
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(24),
+                      borderSide: BorderSide.none,
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(24),
+                      borderSide: const BorderSide(
+                        color: AppTheme.primaryOrange,
+                        width: 1.2,
+                      ),
                     ),
                   ),
                 ),
               ),
               const SizedBox(width: 8),
-              GestureDetector(
-                onTap: _send,
-                child: Container(
-                  width: 46,
-                  height: 46,
-                  decoration: const BoxDecoration(
-                      color: _kPrimary, shape: BoxShape.circle),
-                  child:
-                  const Icon(Icons.send_rounded, color: Colors.white, size: 22),
+              SizedBox(
+                width: 46,
+                height: 46,
+                child: Material(
+                  color: AppTheme.primaryOrange,
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: _sending ? null : _send,
+                    child: Center(
+                      child: _sending
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(
+                              Icons.send_rounded,
+                              color: Colors.white,
+                              size: 20,
+                            ),
+                    ),
+                  ),
                 ),
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptyMessageState extends StatelessWidget {
+  const _EmptyMessageState({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    this.iconColor = AppTheme.mutedText,
+    this.actionLabel,
+    this.onAction,
+  });
+
+  final IconData icon;
+  final Color iconColor;
+  final String title;
+  final String subtitle;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: iconColor.withValues(alpha: 0.1),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 42, color: iconColor),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppTheme.navyBlue,
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              subtitle,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppTheme.mutedText,
+                fontSize: 13.5,
+                height: 1.4,
+              ),
+            ),
+            if (actionLabel != null && onAction != null) ...[
+              const SizedBox(height: 18),
+              SizedBox(
+                width: 190,
+                child: ElevatedButton(
+                  onPressed: onAction,
+                  child: Text(actionLabel!),
+                ),
+              ),
+            ],
+          ],
         ),
       ),
     );

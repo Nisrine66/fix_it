@@ -1,56 +1,42 @@
-// Modèle de données correspondant à la table Supabase `public.messages`.
-// Champs prévus : id_message, date_message, contenu, demande_id, sender_id.
-/// Modèle d'un message échangé entre un client et un artisan.
-/// Correspond à la table Supabase `messages`.
+/// Modèle correspondant à la table Supabase `public.messages`.
+///
+/// Colonnes SQL : `id_message`, `date_message`, `contenu`, `demande_id`,
+/// `sender_id`.
 class Message {
-  final int? idMessage;
-  final String contenu;
-  final DateTime dateMessage;
-  final String idExpediteur;
-  final String idDestinataire;
-
-  /// Intervention liée à la discussion (optionnel).
-  final int? idDemande;
-
-  /// `true` si le destinataire a lu le message.
-  final bool lu;
-
   const Message({
     this.idMessage,
     required this.contenu,
     required this.dateMessage,
-    required this.idExpediteur,
-    required this.idDestinataire,
-    this.idDemande,
-    this.lu = false,
+    required this.demandeId,
+    required this.senderId,
   });
 
-  /// Construit un [Message] depuis une ligne Supabase.
+  final int? idMessage;
+  final String contenu;
+  final DateTime dateMessage;
+  final int demandeId;
+  final String senderId;
+
   factory Message.fromJson(Map<String, dynamic> json) {
+    final rawDate = json['date_message']?.toString();
     return Message(
-      idMessage: json['id_message'] as int?,
-      contenu: (json['contenu'] as String?) ?? '',
-      dateMessage: json['date_message'] != null
-          ? DateTime.parse(json['date_message'] as String)
+      idMessage: _parseIntOrNull(json['id_message']),
+      contenu: (json['contenu'] ?? '').toString(),
+      dateMessage: rawDate != null
+          ? DateTime.tryParse(rawDate)?.toLocal() ?? DateTime.now()
           : DateTime.now(),
-      idExpediteur: json['id_expediteur'].toString(),
-      idDestinataire: json['id_destinataire'].toString(),
-      idDemande: json['id_demande'] as int?,
-      lu: (json['lu'] as bool?) ?? false,
+      demandeId: _parseIntOrNull(json['demande_id']) ?? 0,
+      senderId: (json['sender_id'] ?? '').toString(),
     );
   }
 
-  /// Map prête pour `insert()` / `update()`.
-  /// `id_message` est omis s'il est nul (auto-incrément côté base).
   Map<String, dynamic> toJson() {
-    return {
+    return <String, dynamic>{
       if (idMessage != null) 'id_message': idMessage,
       'contenu': contenu,
       'date_message': dateMessage.toUtc().toIso8601String(),
-      'id_expediteur': idExpediteur,
-      'id_destinataire': idDestinataire,
-      if (idDemande != null) 'id_demande': idDemande,
-      'lu': lu,
+      'demande_id': demandeId,
+      'sender_id': senderId,
     };
   }
 
@@ -58,19 +44,55 @@ class Message {
     int? idMessage,
     String? contenu,
     DateTime? dateMessage,
-    String? idExpediteur,
-    String? idDestinataire,
-    int? idDemande,
-    bool? lu,
+    int? demandeId,
+    String? senderId,
   }) {
     return Message(
       idMessage: idMessage ?? this.idMessage,
       contenu: contenu ?? this.contenu,
       dateMessage: dateMessage ?? this.dateMessage,
-      idExpediteur: idExpediteur ?? this.idExpediteur,
-      idDestinataire: idDestinataire ?? this.idDestinataire,
-      idDemande: idDemande ?? this.idDemande,
-      lu: lu ?? this.lu,
+      demandeId: demandeId ?? this.demandeId,
+      senderId: senderId ?? this.senderId,
     );
   }
+
+  static int? _parseIntOrNull(dynamic value) {
+    if (value == null) return null;
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return int.tryParse(value.toString());
+  }
+}
+
+/// Conversation client basée sur une demande réelle entre le client et l'artisan.
+class ClientConversation {
+  const ClientConversation({
+    required this.demandeId,
+    required this.demandeDescription,
+    required this.demandeStatut,
+    required this.dateDemande,
+    required this.artisanId,
+    required this.nomArtisan,
+    this.metierArtisan = '',
+    this.photoArtisan,
+    this.villeArtisan,
+    this.enLigne = false,
+    this.lastMessage,
+    this.messageCount = 0,
+  });
+
+  final int demandeId;
+  final String demandeDescription;
+  final String demandeStatut;
+  final DateTime dateDemande;
+  final String artisanId;
+  final String nomArtisan;
+  final String metierArtisan;
+  final String? photoArtisan;
+  final String? villeArtisan;
+  final bool enLigne;
+  final Message? lastMessage;
+  final int messageCount;
+
+  DateTime get lastActivity => lastMessage?.dateMessage ?? dateDemande;
 }
