@@ -1,5 +1,6 @@
 ﻿import 'package:material_ui/material_ui.dart';
 
+import 'package:fix_it/features/client/client_actions.dart';
 import 'package:fix_it/features/client/client_widgets.dart';
 import 'package:fix_it/models/reservation.dart';
 import 'package:fix_it/services/demande_service.dart';
@@ -102,18 +103,14 @@ class _ReservationsPageState extends State<ReservationsPage> {
     }
   }
 
-  void _bientot() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Fonctionnalité bientôt disponible.')),
-    );
-  }
+  
 
   void _ouvrirChat(Reservation r) {
     final callback = widget.onOuvrirChat;
     if (callback != null) {
       callback(r);
     } else {
-      _bientot();
+      ouvrirChat(context, r);
     }
   }
 
@@ -122,7 +119,7 @@ class _ReservationsPageState extends State<ReservationsPage> {
     if (callback != null) {
       callback(r);
     } else {
-      _bientot();
+      evaluer(context, r);
     }
   }
 
