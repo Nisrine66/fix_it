@@ -1,133 +1,154 @@
-// Modèle de données pour les devis entre clients et artisans.
-// Prévu pour une future table ou extension du schéma Supabase.
-/// Statut possible d'un devis.
+/// Statut d'un devis dans la table Supabase `public.devis`.
 enum StatutDevis {
-  enAttente('En attente'),
-  accepte('Accepté'),
-  refuse('Refusé');
+  enAttente('en_attente', 'En attente'),
+  accepte('accepte', 'Accepté'),
+  refuse('refuse', 'Refusé');
 
-  /// Valeur stockée dans Supabase (colonne `statut`).
+  /// Valeur stockée dans Supabase (`statut`).
   final String value;
-  const StatutDevis(this.value);
+
+  /// Libellé affiché à l'écran.
+  final String label;
+
+  const StatutDevis(this.value, this.label);
 
   /// Convertit une chaîne Supabase en [StatutDevis].
-  /// Retourne [StatutDevis.enAttente] si la valeur est nulle ou inconnue.
-  static StatutDevis fromString(String? value) {
-    return StatutDevis.values.firstWhere(
-          (s) => s.value == value,
-      orElse: () => StatutDevis.enAttente,
-    );
+  static StatutDevis fromString(String? raw) {
+    final normalized = raw?.trim().toLowerCase() ?? '';
+    return switch (normalized) {
+      'accepte' || 'accepté' => StatutDevis.accepte,
+      'refuse' || 'refusé' => StatutDevis.refuse,
+      _ => StatutDevis.enAttente,
+    };
   }
 }
 
-/// Modèle d'un devis envoyé par un artisan à un client.
-/// Correspond à la table Supabase `devis`.
+/// Modèle correspondant à la table Supabase `public.devis`.
+///
+/// Colonnes SQL : `id_devis`, `date_creation`, `titre`, `description`, `prix`,
+/// `statut`, `demande_id`, `artisan_id`, `client_id`.
 class Devis {
-  final int? idDevis;
-  final int? idDemande;
-  final String idClient;
-  final String idArtisan;
-
-  /// Champs d'affichage (non stockés dans `devis`, issus d'une jointure).
-  final String? nomArtisan;
-  final String? metierArtisan;
-
-  final String titreService;
-  final String description;
-
-  /// Prix total en MAD.
-  final double montant;
-  final DateTime dateCreation;
-  final DateTime? dateValidite;
-  final StatutDevis statut;
-
   const Devis({
     this.idDevis,
-    this.idDemande,
-    required this.idClient,
-    required this.idArtisan,
+    required this.dateCreation,
+    required this.titre,
+    this.description = '',
+    required this.prix,
+    this.statut = StatutDevis.enAttente,
+    this.demandeId,
+    required this.artisanId,
+    required this.clientId,
     this.nomArtisan,
     this.metierArtisan,
-    required this.titreService,
-    this.description = '',
-    required this.montant,
-    required this.dateCreation,
-    this.dateValidite,
-    this.statut = StatutDevis.enAttente,
+    this.photoArtisan,
+    this.villeArtisan,
+    this.demandeDescription,
   });
 
-  /// Construit un [Devis] depuis une ligne Supabase.
-  /// Si la requête utilise une jointure (ex. `artisans(nom, metier)`),
-  /// les infos de l'artisan sont lues depuis `json['artisans']`.
+  final int? idDevis;
+  final DateTime dateCreation;
+  final String titre;
+  final String description;
+
+  /// Prix total proposé en MAD.
+  final double prix;
+  final StatutDevis statut;
+  final int? demandeId;
+  final String artisanId;
+  final String clientId;
+
+  // Champs enrichis côté service (utilisateurs + métiers + demandes).
+  final String? nomArtisan;
+  final String? metierArtisan;
+  final String? photoArtisan;
+  final String? villeArtisan;
+  final String? demandeDescription;
+
+  // Alias de compatibilité.
+  String get titreService => titre;
+  double get montant => prix;
+  int? get idDemande => demandeId;
+  String get idArtisan => artisanId;
+  String get idClient => clientId;
+
   factory Devis.fromJson(Map<String, dynamic> json) {
-    final artisan = json['artisans'] is Map<String, dynamic>
-        ? json['artisans'] as Map<String, dynamic>
-        : const <String, dynamic>{};
+    final rawPrix = json['prix'] ?? json['montant'] ?? 0;
+    final rawDate = json['date_creation']?.toString();
 
     return Devis(
-      idDevis: json['id_devis'] as int?,
-      idDemande: json['id_demande'] as int?,
-      idClient: json['id_client'].toString(),
-      idArtisan: json['id_artisan'].toString(),
-      nomArtisan: (json['nom_artisan'] ?? artisan['nom']) as String?,
-      metierArtisan: (json['metier_artisan'] ?? artisan['metier']) as String?,
-      titreService: (json['titre_service'] as String?) ?? '',
-      description: (json['description'] as String?) ?? '',
-      montant: (json['montant'] as num?)?.toDouble() ?? 0,
-      dateCreation: json['date_creation'] != null
-          ? DateTime.parse(json['date_creation'] as String)
+      idDevis: _parseIntOrNull(json['id_devis']),
+      dateCreation: rawDate != null
+          ? DateTime.tryParse(rawDate)?.toLocal() ?? DateTime.now()
           : DateTime.now(),
-      dateValidite: json['date_validite'] != null
-          ? DateTime.parse(json['date_validite'] as String)
-          : null,
-      statut: StatutDevis.fromString(json['statut'] as String?),
+      titre: (json['titre'] ?? json['titre_service'] ?? '').toString().trim(),
+      description: (json['description'] ?? '').toString().trim(),
+      prix: rawPrix is num
+          ? rawPrix.toDouble()
+          : double.tryParse(rawPrix.toString()) ?? 0,
+      statut: StatutDevis.fromString(json['statut']?.toString()),
+      demandeId: _parseIntOrNull(json['demande_id'] ?? json['id_demande']),
+      artisanId: (json['artisan_id'] ?? json['id_artisan'] ?? '').toString(),
+      clientId: (json['client_id'] ?? json['id_client'] ?? '').toString(),
+      nomArtisan: json['nom_artisan'] as String?,
+      metierArtisan: json['metier_artisan'] as String?,
+      photoArtisan: json['photo_artisan'] as String?,
+      villeArtisan: json['ville_artisan'] as String?,
+      demandeDescription: json['demande_description'] as String?,
     );
   }
 
-  /// Map prête pour `insert()` / `update()`.
-  /// Les champs d'affichage (nom/métier) ne sont volontairement pas inclus.
   Map<String, dynamic> toJson() {
-    return {
+    return <String, dynamic>{
       if (idDevis != null) 'id_devis': idDevis,
-      if (idDemande != null) 'id_demande': idDemande,
-      'id_client': idClient,
-      'id_artisan': idArtisan,
-      'titre_service': titreService,
+      'date_creation': dateCreation.toUtc().toIso8601String(),
+      'titre': titre,
       'description': description,
-      'montant': montant,
-      'date_creation': dateCreation.toIso8601String(),
-      if (dateValidite != null) 'date_validite': dateValidite!.toIso8601String(),
+      'prix': prix,
       'statut': statut.value,
+      if (demandeId != null) 'demande_id': demandeId,
+      'artisan_id': artisanId,
+      'client_id': clientId,
     };
   }
 
   Devis copyWith({
     int? idDevis,
-    int? idDemande,
-    String? idClient,
-    String? idArtisan,
+    DateTime? dateCreation,
+    String? titre,
+    String? description,
+    double? prix,
+    StatutDevis? statut,
+    int? demandeId,
+    String? artisanId,
+    String? clientId,
     String? nomArtisan,
     String? metierArtisan,
-    String? titreService,
-    String? description,
-    double? montant,
-    DateTime? dateCreation,
-    DateTime? dateValidite,
-    StatutDevis? statut,
+    String? photoArtisan,
+    String? villeArtisan,
+    String? demandeDescription,
   }) {
     return Devis(
       idDevis: idDevis ?? this.idDevis,
-      idDemande: idDemande ?? this.idDemande,
-      idClient: idClient ?? this.idClient,
-      idArtisan: idArtisan ?? this.idArtisan,
+      dateCreation: dateCreation ?? this.dateCreation,
+      titre: titre ?? this.titre,
+      description: description ?? this.description,
+      prix: prix ?? this.prix,
+      statut: statut ?? this.statut,
+      demandeId: demandeId ?? this.demandeId,
+      artisanId: artisanId ?? this.artisanId,
+      clientId: clientId ?? this.clientId,
       nomArtisan: nomArtisan ?? this.nomArtisan,
       metierArtisan: metierArtisan ?? this.metierArtisan,
-      titreService: titreService ?? this.titreService,
-      description: description ?? this.description,
-      montant: montant ?? this.montant,
-      dateCreation: dateCreation ?? this.dateCreation,
-      dateValidite: dateValidite ?? this.dateValidite,
-      statut: statut ?? this.statut,
+      photoArtisan: photoArtisan ?? this.photoArtisan,
+      villeArtisan: villeArtisan ?? this.villeArtisan,
+      demandeDescription: demandeDescription ?? this.demandeDescription,
     );
+  }
+
+  static int? _parseIntOrNull(dynamic value) {
+    if (value == null) return null;
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return int.tryParse(value.toString());
   }
 }

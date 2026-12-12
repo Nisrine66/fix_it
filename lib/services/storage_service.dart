@@ -1,24 +1,32 @@
-
 import 'dart:typed_data';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-/// Service de gestion des fichiers via Supabase Storage.
+import 'supabase_service.dart';
+
+/// Service de gestion des fichiers via Supabase Storage (photos de profil).
 class StorageService {
+  StorageService({SupabaseClient? client}) : _overrideClient = client;
+
   static const String avatarBucket = 'avatars';
 
-  StorageFileApi get _bucket =>
-      Supabase.instance.client.storage.from(avatarBucket);
+  final SupabaseClient? _overrideClient;
 
-  /// Envoie la photo de profil et retourne son URL publique.
+  SupabaseClient get _client => _overrideClient ?? SupabaseService.client;
+
+  StorageFileApi get _bucket => _client.storage.from(avatarBucket);
+
+  /// Téléverse la photo de profil de l'utilisateur et retourne son URL publique
+  /// avec un paramètre de version pour contourner le cache local.
   Future<String> uploadProfileImage({
     required String userId,
     required Uint8List fileBytes,
     required String fileExtension,
   }) async {
-    final ext = fileExtension.replaceAll('.', '').toLowerCase();
+    final cleanExt = fileExtension.replaceAll('.', '').trim().toLowerCase();
+    final ext = cleanExt.isEmpty ? 'jpg' : cleanExt;
     final path = '$userId/avatar.$ext';
-    final mime = ext == 'jpg' ? 'image/jpeg' : 'image/$ext';
+    final mime = (ext == 'jpg' || ext == 'jpeg') ? 'image/jpeg' : 'image/$ext';
 
     try {
       await _bucket.uploadBinary(
@@ -34,29 +42,27 @@ class StorageService {
       return '$url?t=${DateTime.now().millisecondsSinceEpoch}';
     } on StorageException catch (e) {
       throw Exception("Échec de l'envoi de la photo : ${e.message}");
-    } catch (e) {
+    } catch (_) {
       throw Exception("Erreur inattendue lors de l'envoi de la photo.");
     }
   }
 
-  /// Supprime une photo de profil.
+  /// Supprime une photo de profil depuis son chemin dans le bucket `avatars`.
   Future<void> deleteProfileImage(String filePath) async {
     try {
       await _bucket.remove([filePath]);
     } on StorageException catch (e) {
       throw Exception('Impossible de supprimer la photo : ${e.message}');
-    } catch (e) {
+    } catch (_) {
       throw Exception('Erreur inattendue lors de la suppression de la photo.');
     }
   }
 
-  /// Extrait le chemin depuis une URL publique.
+  /// Extrait le chemin relatif dans le bucket depuis une URL publique Supabase.
   static String? pathFromPublicUrl(String url) {
     final marker = '/$avatarBucket/';
-    final i = url.indexOf(marker);
-
-    if (i == -1) return null;
-
-    return url.substring(i + marker.length).split('?').first;
+    final index = url.indexOf(marker);
+    if (index == -1) return null;
+    return url.substring(index + marker.length).split('?').first;
   }
 }

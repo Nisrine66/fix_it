@@ -1,102 +1,130 @@
-// Modèle de données correspondant à la table Supabase `public.evaluations`.
-// Champs prévus : id_evaluation, note (0 à 5), commentaire, date_evaluation, client_id, artisan_id, demande_id.
-
-/// Modèle représentant l'évaluation d'un artisan par un client.
-/// Correspond à la table Supabase `evaluations`.
+/// Modèle correspondant à la table Supabase `public.evaluations`.
+///
+/// Colonnes SQL : `id_evaluation`, `note`, `commentaire`, `date_evaluation`,
+/// `client_id`, `artisan_id`, `demande_id`.
 class Evaluation {
-  /// Clé primaire (générée par Supabase, donc nulle avant l'insertion).
-  final int? idEvaluation;
-
-  /// Note de 1.0 à 5.0.
-  final double note;
-
-  /// Commentaire libre du client (optionnel).
-  final String commentaire;
-
-  /// Date de création de l'évaluation.
-  final DateTime dateEvaluation;
-
-  /// Tags "points positifs" sélectionnés (optionnel).
-  final List<String> pointsPositifs;
-
-  /// Identifiant du client (UUID Supabase Auth).
-  final String idClient;
-
-  /// Identifiant de l'artisan évalué.
-  final String idArtisan;
-
-  /// Demande / intervention concernée (optionnel).
-  final int? idDemande;
-
   const Evaluation({
     this.idEvaluation,
     required this.note,
     this.commentaire = '',
     required this.dateEvaluation,
+    required this.clientId,
+    required this.artisanId,
+    required this.demandeId,
     this.pointsPositifs = const [],
-    required this.idClient,
-    required this.idArtisan,
-    this.idDemande,
   });
 
-  /// Construit une [Evaluation] depuis une ligne Supabase.
+  final int? idEvaluation;
+
+  /// Note entre 1.0 et 5.0.
+  final double note;
+
+  /// Commentaire libre du client (optionnel).
+  final String commentaire;
+  final DateTime dateEvaluation;
+  final String clientId;
+  final String artisanId;
+  final int demandeId;
+
+  /// Tags sélectionnés dans l'UI (stockés de manière lisible dans
+  /// `commentaire` s'ils sont renseignés, car la table ne possède pas de
+  /// colonne dédiée).
+  final List<String> pointsPositifs;
+
+  static const String _tagsPrefix = 'Points forts : ';
+
   factory Evaluation.fromJson(Map<String, dynamic> json) {
+    final rawDate = json['date_evaluation']?.toString();
+    final rawComment = (json['commentaire'] ?? '').toString().trim();
+    final parsed = parseCommentWithTags(rawComment);
+
     return Evaluation(
-      idEvaluation: json['id_evaluation'] as int?,
-      note: (json['note'] as num).toDouble(),
-      commentaire: (json['commentaire'] as String?) ?? '',
-      dateEvaluation: json['date_evaluation'] != null
-          ? DateTime.parse(json['date_evaluation'] as String)
+      idEvaluation: _parseIntOrNull(json['id_evaluation']),
+      note: (json['note'] as num?)?.toDouble() ?? 0,
+      commentaire: parsed.comment,
+      dateEvaluation: rawDate != null
+          ? DateTime.tryParse(rawDate)?.toLocal() ?? DateTime.now()
           : DateTime.now(),
-      pointsPositifs: (json['points_positifs'] as List<dynamic>?)
-          ?.map((e) => e.toString())
-          .toList() ??
-          const [],
-      idClient: json['id_client'].toString(),
-      idArtisan: json['id_artisan'].toString(),
-      idDemande: json['id_demande'] as int?,
+      clientId: (json['client_id'] ?? '').toString(),
+      artisanId: (json['artisan_id'] ?? '').toString(),
+      demandeId: _parseIntOrNull(json['demande_id']) ?? 0,
+      pointsPositifs: parsed.tags,
     );
   }
 
-  /// Convertit l'objet en Map prête pour `insert()` / `update()` Supabase.
-  /// `id_evaluation` est omis s'il est nul (auto-incrément côté base).
+  /// Convertit l'évaluation vers les colonnes exactes de `public.evaluations`.
   Map<String, dynamic> toJson() {
-    return {
+    final formattedComment = formatCommentWithTags(commentaire, pointsPositifs);
+    return <String, dynamic>{
       if (idEvaluation != null) 'id_evaluation': idEvaluation,
       'note': note,
-      'commentaire': commentaire,
-      'date_evaluation': dateEvaluation.toIso8601String(),
-      'points_positifs': pointsPositifs,
-      'id_client': idClient,
-      'id_artisan': idArtisan,
-      if (idDemande != null) 'id_demande': idDemande,
+      'commentaire': formattedComment.isEmpty ? null : formattedComment,
+      'date_evaluation': dateEvaluation.toUtc().toIso8601String(),
+      'client_id': clientId,
+      'artisan_id': artisanId,
+      'demande_id': demandeId,
     };
   }
 
-  /// Retourne une copie avec les champs modifiés.
   Evaluation copyWith({
     int? idEvaluation,
     double? note,
     String? commentaire,
     DateTime? dateEvaluation,
+    String? clientId,
+    String? artisanId,
+    int? demandeId,
     List<String>? pointsPositifs,
-    String? idClient,
-    String? idArtisan,
-    int? idDemande,
   }) {
     return Evaluation(
       idEvaluation: idEvaluation ?? this.idEvaluation,
       note: note ?? this.note,
       commentaire: commentaire ?? this.commentaire,
       dateEvaluation: dateEvaluation ?? this.dateEvaluation,
+      clientId: clientId ?? this.clientId,
+      artisanId: artisanId ?? this.artisanId,
+      demandeId: demandeId ?? this.demandeId,
       pointsPositifs: pointsPositifs ?? this.pointsPositifs,
-      idClient: idClient ?? this.idClient,
-      idArtisan: idArtisan ?? this.idArtisan,
-      idDemande: idDemande ?? this.idDemande,
     );
+  }
+
+  /// Assemble proprement les points forts et le commentaire libre dans `commentaire`.
+  static String formatCommentWithTags(String comment, List<String> tags) {
+    final cleanComment = comment.trim();
+    final cleanTags = tags.map((t) => t.trim()).where((t) => t.isNotEmpty).toList();
+    if (cleanTags.isEmpty) return cleanComment;
+    final header = '$_tagsPrefix${cleanTags.join(' • ')}';
+    if (cleanComment.isEmpty) return header;
+    return '$header\n$cleanComment';
+  }
+
+  /// Sépare la ligne `Points forts : ...` du commentaire libre si présente.
+  static ({List<String> tags, String comment}) parseCommentWithTags(String raw) {
+    final trimmed = raw.trim();
+    if (!trimmed.startsWith(_tagsPrefix)) {
+      return (tags: const [], comment: trimmed);
+    }
+    final firstBreak = trimmed.indexOf('\n');
+    final firstLine =
+        firstBreak == -1 ? trimmed : trimmed.substring(0, firstBreak);
+    final rest = firstBreak == -1 ? '' : trimmed.substring(firstBreak + 1).trim();
+    final tagsPart = firstLine.substring(_tagsPrefix.length);
+    final tags = tagsPart
+        .split('•')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    return (tags: tags, comment: rest);
+  }
+
+  static int? _parseIntOrNull(dynamic value) {
+    if (value == null) return null;
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return int.tryParse(value.toString());
   }
 
   @override
   String toString() =>
-      'Evaluation(id: $idEvaluation, note: $note, artisan: $idArtisan, demande: $idDemande)';
+      'Evaluation(id: $idEvaluation, note: $note, artisan: $artisanId, demande: $demandeId)';
 }

@@ -1,40 +1,26 @@
-import 'dart:typed_data';
-
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/constants/app_constants.dart';
+import '../../../core/routes/app_routes.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/form_validators.dart';
 import '../../../services/storage_service.dart';
+import '../../../services/supabase_service.dart';
+import '../devis/devis_page.dart';
+import '../evaluations/evaluation_page.dart';
+import '../messages/messages_page.dart';
 
-// ─── Palette ────────────────────────────────────────────────────────────────
-const Color _kBackground = Color(0xFFF7F8FA);
-const Color _kBorder = Color(0xFFEAECEF);
-const Color _kPrimary = Color(0xFFF26522);
-const Color _kPrimaryLight = Color(0xFFFFF3EC);
-const Color _kTextDark = Color(0xFF1F2933);
-const Color _kTextGrey = Color(0xFF6B7280);
-const Color _kFieldBg = Color(0xFFF3F4F6);
-const Color _kRed = Color(0xFFC62828);
+const Color _kSuccess = Color(0xFF1E8E5A);
 
-// ─── Schéma Supabase (adapte ces noms à ta base) ────────────────────────────
-const String _kTable = 'utilisateurs';
-const String _kIdColumn = 'id';
-const String _colNom = 'nom_complet';
-const String _colEmail = 'email';
-const String _colTel = 'telephone';
-const String _colVille = 'ville';
-const String _colCodePostal = 'code_postal';
-const String _colCin = 'cin';
-const String _colSexe = 'sexe';
-const String _colPhoto = 'photo_profile';
-
-/// Page "Mon Profil" du client.
+/// Page "Mon Profil" du client, liée aux tables `utilisateurs` et `clients`
+/// ainsi qu'à Supabase Storage (`avatars`).
 class ProfilePage extends StatefulWidget {
-  /// Si `true` (ou si Supabase n'est pas initialisé), charge un profil de test.
-  final bool useMockData;
+  const ProfilePage({super.key, this.storageService});
 
-  const ProfilePage({super.key, this.useMockData = false});
+  final StorageService? storageService;
 
   @override
   State<ProfilePage> createState() => _ProfilePageState();
@@ -42,137 +28,208 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   final _formKey = GlobalKey<FormState>();
-  final _storage = StorageService();
   final _picker = ImagePicker();
+  late final StorageService _storage = widget.storageService ?? StorageService();
 
   final _nomCtrl = TextEditingController();
+  final _prenomCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _telCtrl = TextEditingController();
   final _villeCtrl = TextEditingController();
   final _cpCtrl = TextEditingController();
   final _cinCtrl = TextEditingController();
-  String? _sexe;
 
-  String? _photoUrl; // URL distante
-  Uint8List? _localPhoto; // aperçu local (mode mock)
+  String? _sexe;
+  String? _photoUrl;
   String _displayName = '';
   String _displayEmail = '';
 
-  bool _mock = false;
+  bool _hasPrenomColumn = false;
   bool _loading = true;
+  bool _unauthenticated = false;
+  String? _error;
   bool _editing = false;
   bool _saving = false;
   bool _uploading = false;
 
+  int _demandesCount = 0;
+  int _devisCount = 0;
+  int _evaluationsCount = 0;
+
   @override
   void initState() {
     super.initState();
-    _mock = widget.useMockData;
     _loadProfile();
   }
 
   @override
   void dispose() {
-    for (final c in [_nomCtrl, _emailCtrl, _telCtrl, _villeCtrl, _cpCtrl, _cinCtrl]) {
+    for (final c in [
+      _nomCtrl,
+      _prenomCtrl,
+      _emailCtrl,
+      _telCtrl,
+      _villeCtrl,
+      _cpCtrl,
+      _cinCtrl,
+    ]) {
       c.dispose();
     }
     super.dispose();
   }
 
-  // ─── Données ──────────────────────────────────────────────────────────────
-
-  bool get _supabaseReady {
-    try {
-      Supabase.instance.client;
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  String? get _userId =>
-      _mock ? null : Supabase.instance.client.auth.currentUser?.id;
-
   Future<void> _loadProfile() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+      _unauthenticated = false;
+    });
 
-    if (_mock || !_supabaseReady) {
-      _mock = true;
-      _fill({
-        _colNom: 'Youssef Alami',
-        _colEmail: 'youssef.alami@email.com',
-        _colVille: 'Casablanca',
-        _colCodePostal: '20000',
-        _colTel: '0612345678',
-        _colCin: 'BK123456',
-        _colSexe: 'Homme',
+    final client = SupabaseService.isInitialized ? SupabaseService.client : null;
+    final user = client?.auth.currentUser;
+    if (client == null || user == null) {
+      if (!mounted) return;
+      setState(() {
+        _unauthenticated = true;
+        _loading = false;
       });
-      setState(() => _loading = false);
       return;
     }
 
     try {
-      final user = Supabase.instance.client.auth.currentUser;
-      if (user == null) throw Exception('Vous devez être connecté.');
+      final results = await Future.wait<dynamic>([
+        client.from('utilisateurs').select().eq('id', user.id).maybeSingle(),
+        client
+            .from('clients')
+            .select('id, code_postal')
+            .eq('id', user.id)
+            .maybeSingle(),
+        client.from('demandes').select('id_demande').eq('client_id', user.id),
+        client.from('evaluations').select('id_evaluation').eq('client_id', user.id),
+        _safeDevisCount(client, user.id),
+      ]);
 
-      final data = await Supabase.instance.client
-          .from(_kTable)
-          .select()
-          .eq(_kIdColumn, user.id)
-          .maybeSingle();
+      final userRow = results[0] as Map<String, dynamic>?;
+      final clientRow = results[1] as Map<String, dynamic>?;
+      final demandesRows = results[2] as List<dynamic>;
+      final evalRows = results[3] as List<dynamic>;
+      final devisCount = results[4] as int;
 
-      // Si aucune ligne n'existe encore, on part de l'email d'authentification.
-      _fill(data ?? {_colEmail: user.email});
+      _fill(
+        userData: userRow ?? const <String, dynamic>{},
+        clientData: clientRow ?? const <String, dynamic>{},
+        email: user.email ?? '',
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _demandesCount = demandesRows.length;
+        _evaluationsCount = evalRows.length;
+        _devisCount = devisCount;
+        _loading = false;
+      });
     } on PostgrestException catch (e) {
-      _snack('Impossible de charger le profil : ${e.message}', error: true);
-    } catch (e) {
-      _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
-    } finally {
-      if (mounted) setState(() => _loading = false);
+      if (!mounted) return;
+      setState(() {
+        _error = 'Impossible de charger le profil : ${e.message}';
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Erreur inattendue lors du chargement du profil.';
+        _loading = false;
+      });
     }
   }
 
-  /// Remplit les contrôleurs depuis une Map (ligne Supabase ou mock).
-  void _fill(Map<String, dynamic> d) {
-    _nomCtrl.text = (d[_colNom] ?? '').toString();
-    _emailCtrl.text = (d[_colEmail] ?? '').toString();
-    _telCtrl.text = (d[_colTel] ?? '').toString();
-    _villeCtrl.text = (d[_colVille] ?? '').toString();
-    _cpCtrl.text = (d[_colCodePostal] ?? '').toString();
-    _cinCtrl.text = (d[_colCin] ?? '').toString();
-    final s = d[_colSexe]?.toString();
-    _sexe = (s == 'Homme' || s == 'Femme') ? s : null;
-    _photoUrl = d[_colPhoto] as String?;
-    _displayName = _nomCtrl.text;
-    _displayEmail = _emailCtrl.text;
+  Future<int> _safeDevisCount(SupabaseClient client, String userId) async {
+    try {
+      final rows = await client
+          .from('devis')
+          .select('id_devis')
+          .eq('client_id', userId);
+      return (rows as List).length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  void _fill({
+    required Map<String, dynamic> userData,
+    required Map<String, dynamic> clientData,
+    required String email,
+  }) {
+    _hasPrenomColumn = userData.containsKey('prenom');
+    _nomCtrl.text = (userData['nom'] ?? '').toString();
+    _prenomCtrl.text = (userData['prenom'] ?? '').toString();
+    _emailCtrl.text = email;
+    _telCtrl.text = (userData['telephone'] ?? '').toString();
+    _villeCtrl.text = (userData['ville'] ?? '').toString();
+    _cpCtrl.text = (clientData['code_postal'] ?? '').toString();
+    _cinCtrl.text = (userData['cin'] ?? '').toString();
+
+    final s = userData['sexe']?.toString();
+    _sexe = (s == AppConstants.genderMale || s == AppConstants.genderFemale)
+        ? s
+        : null;
+
+    final photo = (userData['photo_profil'] as String?)?.trim();
+    _photoUrl = (photo == null || photo.isEmpty) ? null : photo;
+
+    _displayName = [
+      if (_hasPrenomColumn) _prenomCtrl.text.trim(),
+      _nomCtrl.text.trim(),
+    ].where((p) => p.isNotEmpty).join(' ');
+    _displayEmail = email;
   }
 
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;
-    setState(() => _saving = true);
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    final user = SupabaseService.client.auth.currentUser;
+    if (user == null) {
+      _snack('Vous devez être connecté.', error: true);
+      return;
+    }
 
+    setState(() => _saving = true);
     try {
-      if (!_mock) {
-        await Supabase.instance.client.from(_kTable).update({
-          _colNom: _nomCtrl.text.trim(),
-          _colTel: _telCtrl.text.trim(),
-          _colVille: _villeCtrl.text.trim(),
-          _colCodePostal: _cpCtrl.text.trim(),
-          _colCin: _cinCtrl.text.trim(),
-          _colSexe: _sexe,
-        }).eq(_kIdColumn, _userId!);
-      } else {
-        await Future.delayed(const Duration(milliseconds: 600));
+      String? nullable(TextEditingController c) {
+        final v = c.text.trim();
+        return v.isEmpty ? null : v;
       }
+
+      final userPayload = <String, dynamic>{
+        'nom': _nomCtrl.text.trim(),
+        if (_hasPrenomColumn) 'prenom': _prenomCtrl.text.trim(),
+        'telephone': nullable(_telCtrl),
+        'ville': nullable(_villeCtrl),
+        'cin': nullable(_cinCtrl)?.toUpperCase(),
+        'sexe': _sexe,
+      };
+
+      await SupabaseService.client
+          .from('utilisateurs')
+          .update(userPayload)
+          .eq('id', user.id);
+
+      await SupabaseService.client.from('clients').upsert({
+        'id': user.id,
+        'code_postal': nullable(_cpCtrl),
+      });
+
       if (!mounted) return;
       setState(() {
-        _displayName = _nomCtrl.text.trim();
+        _displayName = [
+          if (_hasPrenomColumn) _prenomCtrl.text.trim(),
+          _nomCtrl.text.trim(),
+        ].where((p) => p.isNotEmpty).join(' ');
         _editing = false;
       });
       _snack('Profil mis à jour avec succès.');
     } on PostgrestException catch (e) {
       _snack('Échec de la sauvegarde : ${e.message}', error: true);
-    } catch (e) {
+    } catch (_) {
       _snack('Erreur inattendue lors de la sauvegarde.', error: true);
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -180,8 +237,6 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   void _cancelEdit() {
-    // Rétablit les valeurs affichées (annule les modifications non enregistrées).
-    _nomCtrl.text = _displayName;
     _formKey.currentState?.reset();
     _loadProfile().then((_) {
       if (mounted) setState(() => _editing = false);
@@ -191,9 +246,9 @@ class _ProfilePageState extends State<ProfilePage> {
   // ─── Photo de profil ──────────────────────────────────────────────────────
 
   void _showPhotoSourceSheet() {
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: AppTheme.backgroundWhite,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -203,21 +258,42 @@ class _ProfilePageState extends State<ProfilePage> {
           children: [
             const SizedBox(height: 8),
             ListTile(
-              leading: const Icon(Icons.photo_library_outlined, color: _kPrimary),
-              title: const Text('Galerie'),
+              leading: const Icon(
+                Icons.photo_library_outlined,
+                color: AppTheme.primaryOrange,
+              ),
+              title: const Text('Choisir depuis la galerie'),
               onTap: () {
                 Navigator.pop(ctx);
                 _pickImage(ImageSource.gallery);
               },
             ),
             ListTile(
-              leading: const Icon(Icons.photo_camera_outlined, color: _kPrimary),
-              title: const Text('Caméra'),
+              leading: const Icon(
+                Icons.photo_camera_outlined,
+                color: AppTheme.primaryOrange,
+              ),
+              title: const Text('Prendre une photo'),
               onTap: () {
                 Navigator.pop(ctx);
                 _pickImage(ImageSource.camera);
               },
             ),
+            if (_photoUrl != null)
+              ListTile(
+                leading: const Icon(
+                  Icons.delete_outline_rounded,
+                  color: AppTheme.errorColor,
+                ),
+                title: const Text(
+                  'Supprimer la photo',
+                  style: TextStyle(color: AppTheme.errorColor),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _removePhoto();
+                },
+              ),
             const SizedBox(height: 8),
           ],
         ),
@@ -232,50 +308,67 @@ class _ProfilePageState extends State<ProfilePage> {
         maxWidth: 1024,
         imageQuality: 85,
       );
-      if (file == null) return; // annulé par l'utilisateur
+      if (file == null) return;
+
+      final user = SupabaseService.client.auth.currentUser;
+      if (user == null) throw Exception('Vous devez être connecté.');
 
       setState(() => _uploading = true);
       final bytes = await file.readAsBytes();
       final dotIndex = file.name.lastIndexOf('.');
       final ext = dotIndex == -1 ? 'jpg' : file.name.substring(dotIndex + 1);
 
-      if (_mock) {
-        // Mode démo : simple aperçu local.
-        await Future.delayed(const Duration(milliseconds: 500));
-        if (!mounted) return;
-        setState(() => _localPhoto = bytes);
-      } else {
-        final userId = _userId;
-        if (userId == null) throw Exception('Vous devez être connecté.');
-
-        // Supprime l'ancienne photo si l'extension change (ex. png → jpg).
-        final oldPath =
-        _photoUrl == null ? null : StorageService.pathFromPublicUrl(_photoUrl!);
-        final newPath = '$userId/avatar.${ext.toLowerCase()}';
-        if (oldPath != null && oldPath != newPath) {
-          try {
-            await _storage.deleteProfileImage(oldPath);
-          } catch (_) {/* non bloquant */}
-        }
-
-        final url = await _storage.uploadProfileImage(
-          userId: userId,
-          fileBytes: bytes,
-          fileExtension: ext,
-        );
-        await Supabase.instance.client
-            .from(_kTable)
-            .update({_colPhoto: url}).eq(_kIdColumn, userId);
-
-        if (!mounted) return;
-        setState(() {
-          _photoUrl = url;
-          _localPhoto = null;
-        });
+      final oldPath =
+          _photoUrl == null ? null : StorageService.pathFromPublicUrl(_photoUrl!);
+      final newPath = '${user.id}/avatar.${ext.toLowerCase()}';
+      if (oldPath != null && oldPath != newPath) {
+        try {
+          await _storage.deleteProfileImage(oldPath);
+        } catch (_) {}
       }
+
+      final url = await _storage.uploadProfileImage(
+        userId: user.id,
+        fileBytes: bytes,
+        fileExtension: ext,
+      );
+
+      await SupabaseService.client
+          .from('utilisateurs')
+          .update({'photo_profil': url}).eq('id', user.id);
+
+      if (!mounted) return;
+      setState(() => _photoUrl = url);
       _snack('Photo de profil mise à jour.');
     } on PostgrestException catch (e) {
-      _snack('Photo envoyée mais profil non mis à jour : ${e.message}', error: true);
+      _snack(
+        'Photo envoyée mais profil non mis à jour : ${e.message}',
+        error: true,
+      );
+    } catch (e) {
+      _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  Future<void> _removePhoto() async {
+    final user = SupabaseService.client.auth.currentUser;
+    if (user == null || _photoUrl == null) return;
+    setState(() => _uploading = true);
+    try {
+      final oldPath = StorageService.pathFromPublicUrl(_photoUrl!);
+      if (oldPath != null) {
+        try {
+          await _storage.deleteProfileImage(oldPath);
+        } catch (_) {}
+      }
+      await SupabaseService.client
+          .from('utilisateurs')
+          .update({'photo_profil': null}).eq('id', user.id);
+      if (!mounted) return;
+      setState(() => _photoUrl = null);
+      _snack('Photo de profil supprimée.');
     } catch (e) {
       _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
     } finally {
@@ -286,19 +379,49 @@ class _ProfilePageState extends State<ProfilePage> {
   // ─── Actions du compte ────────────────────────────────────────────────────
 
   Future<void> _signOut() async {
-    if (_mock) {
-      _snack('Déconnexion simulée (mode démo).');
-      return;
-    }
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.backgroundWhite,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text(
+          'Se déconnecter ?',
+          style: TextStyle(
+            color: AppTheme.navyBlue,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        content: const Text(
+          'Vous devrez vous reconnecter pour accéder à votre espace client.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text(
+              'Annuler',
+              style: TextStyle(color: AppTheme.mutedText),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(minimumSize: const Size(0, 42)),
+            child: const Text('Se déconnecter'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+
     try {
-      await Supabase.instance.client.auth.signOut();
+      await SupabaseService.client.auth.signOut();
       if (!mounted) return;
-      // La redirection vers l'écran de connexion se fait idéalement via
-      // un listener onAuthStateChange ; ici on revient à la racine.
-      Navigator.of(context).popUntil((r) => r.isFirst);
+      Navigator.of(context).pushNamedAndRemoveUntil(
+        AppRoutes.login,
+        (_) => false,
+      );
     } on AuthException catch (e) {
       _snack('Déconnexion impossible : ${e.message}', error: true);
-    } catch (e) {
+    } catch (_) {
       _snack('Erreur inattendue lors de la déconnexion.', error: true);
     }
   }
@@ -307,21 +430,33 @@ class _ProfilePageState extends State<ProfilePage> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Supprimer mon profil ?',
-            style: TextStyle(fontWeight: FontWeight.bold)),
+        backgroundColor: AppTheme.backgroundWhite,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text(
+          'Supprimer mon compte ?',
+          style: TextStyle(
+            color: AppTheme.navyBlue,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
         content: const Text(
-            'Cette action est définitive. Toutes vos informations seront supprimées et ne pourront pas être récupérées.'),
+          'Cette action est définitive. Toutes vos informations seront supprimées et ne pourront pas être récupérées.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Annuler', style: TextStyle(color: _kTextGrey)),
+            child: const Text(
+              'Annuler',
+              style: TextStyle(color: AppTheme.mutedText),
+            ),
           ),
-          TextButton(
+          ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Supprimer',
-                style: TextStyle(color: _kRed, fontWeight: FontWeight.bold)),
+            style: ElevatedButton.styleFrom(
+              minimumSize: const Size(0, 42),
+              backgroundColor: AppTheme.errorColor,
+            ),
+            child: const Text('Supprimer'),
           ),
         ],
       ),
@@ -329,39 +464,34 @@ class _ProfilePageState extends State<ProfilePage> {
     if (confirm != true) return;
 
     try {
-      if (_mock) {
-        await Future.delayed(const Duration(milliseconds: 500));
-        if (!mounted) return;
-        _snack('Suppression simulée (mode démo).');
-        return;
-      }
+      final user = SupabaseService.client.auth.currentUser;
+      if (user == null) throw Exception('Vous devez être connecté.');
 
-      final userId = _userId;
-      if (userId == null) throw Exception('Vous devez être connecté.');
-
-      // 1) Supprime la photo (non bloquant).
       final path =
-      _photoUrl == null ? null : StorageService.pathFromPublicUrl(_photoUrl!);
+          _photoUrl == null ? null : StorageService.pathFromPublicUrl(_photoUrl!);
       if (path != null) {
         try {
           await _storage.deleteProfileImage(path);
         } catch (_) {}
       }
 
-      // 2) Supprime la ligne du profil.
-      await Supabase.instance.client
-          .from(_kTable)
-          .delete()
-          .eq(_kIdColumn, userId);
+      try {
+        await SupabaseService.client.rpc('delete_my_account');
+      } catch (_) {
+        await SupabaseService.client.from('clients').delete().eq('id', user.id);
+        await SupabaseService.client
+            .from('utilisateurs')
+            .delete()
+            .eq('id', user.id);
+      }
 
-      // 3) Déconnecte l'utilisateur.
-      // NB : supprimer l'utilisateur dans Supabase Auth nécessite une
-      // Edge Function / RPC avec la clé service_role (jamais côté client).
-      await Supabase.instance.client.auth.signOut();
-
+      await SupabaseService.client.auth.signOut();
       if (!mounted) return;
       _snack('Votre profil a été supprimé.');
-      Navigator.of(context).popUntil((r) => r.isFirst);
+      Navigator.of(context).pushNamedAndRemoveUntil(
+        AppRoutes.login,
+        (_) => false,
+      );
     } on PostgrestException catch (e) {
       _snack('Suppression impossible : ${e.message}', error: true);
     } catch (e) {
@@ -373,44 +503,98 @@ class _ProfilePageState extends State<ProfilePage> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(message),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: error ? Colors.red.shade600 : Colors.green.shade600,
-      ));
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: error ? AppTheme.errorColor : _kSuccess,
+        ),
+      );
   }
 
-  // ─── UI ───────────────────────────────────────────────────────────────────
+  String get _initials {
+    final parts = _displayName
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return '?';
+    if (parts.length == 1) return parts.first[0].toUpperCase();
+    return (parts.first[0] + parts[1][0]).toUpperCase();
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: _kBackground,
+      backgroundColor: AppTheme.lightSurface,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: AppTheme.backgroundWhite,
+        foregroundColor: AppTheme.navyBlue,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: true,
-        title: const Text('Mon Profil',
-            style: TextStyle(
-                color: _kTextDark, fontWeight: FontWeight.bold, fontSize: 18)),
+        title: const Text(
+          'Mon Profil',
+          style: TextStyle(
+            color: AppTheme.navyBlue,
+            fontWeight: FontWeight.w800,
+            fontSize: 18,
+          ),
+        ),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(1),
-          child: Divider(height: 1, color: _kBorder),
+          child: Divider(height: 1, color: AppTheme.lightGrayBorder),
         ),
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator(color: _kPrimary))
-          : SafeArea(
+      body: _buildBody(),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_loading) {
+      return const Center(
+        child: CircularProgressIndicator(color: AppTheme.primaryOrange),
+      );
+    }
+
+    if (_unauthenticated) {
+      return _ProfileStateView(
+        icon: Icons.lock_outline_rounded,
+        title: 'Connexion requise',
+        subtitle: 'Connectez-vous pour consulter et modifier votre profil.',
+        actionLabel: 'Se connecter',
+        onAction: () => Navigator.of(context).pushNamed(AppRoutes.login),
+      );
+    }
+
+    if (_error != null) {
+      return _ProfileStateView(
+        icon: Icons.error_outline_rounded,
+        iconColor: AppTheme.errorColor,
+        title: 'Chargement impossible',
+        subtitle: _error!,
+        actionLabel: 'Réessayer',
+        onAction: _loadProfile,
+      );
+    }
+
+    return RefreshIndicator(
+      color: AppTheme.primaryOrange,
+      onRefresh: _loadProfile,
+      child: SafeArea(
         child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(16),
           child: Column(
             children: [
               _buildHeaderCard(),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
+              _buildQuickLinksCard(),
+              const SizedBox(height: 14),
               _buildInfoCard(),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               _buildActionsCard(),
+              const SizedBox(height: 8),
             ],
           ),
         ),
@@ -418,33 +602,26 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  Widget _card({required Widget child}) => Container(
-    width: double.infinity,
-    padding: const EdgeInsets.all(16),
-    decoration: BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(16),
-      border: Border.all(color: _kBorder),
-    ),
-    child: child,
-  );
+  Widget _card({required Widget child, EdgeInsetsGeometry? padding}) => Container(
+        width: double.infinity,
+        padding: padding ?? const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: AppTheme.backgroundWhite,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: AppTheme.lightGrayBorder),
+          boxShadow: [
+            BoxShadow(
+              color: AppTheme.navyBlue.withValues(alpha: 0.03),
+              blurRadius: 8,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: child,
+      );
 
-  String get _initials {
-    final parts =
-    _displayName.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
-    if (parts.isEmpty) return '?';
-    if (parts.length == 1) return parts.first[0].toUpperCase();
-    return (parts.first[0] + parts[1][0]).toUpperCase();
-  }
-
-  // Carte 1 — Avatar + nom + email + badge
   Widget _buildHeaderCard() {
-    ImageProvider? image;
-    if (_localPhoto != null) {
-      image = MemoryImage(_localPhoto!);
-    } else if (_photoUrl != null && _photoUrl!.isNotEmpty) {
-      image = NetworkImage(_photoUrl!);
-    }
+    final hasPhoto = _photoUrl != null && _photoUrl!.isNotEmpty;
 
     return _card(
       child: Column(
@@ -453,29 +630,33 @@ class _ProfilePageState extends State<ProfilePage> {
             children: [
               CircleAvatar(
                 radius: 48,
-                backgroundColor: _kPrimaryLight,
-                backgroundImage: image,
-                child: image == null
-                    ? Text(_initials,
-                    style: const TextStyle(
-                        color: _kPrimary,
-                        fontSize: 30,
-                        fontWeight: FontWeight.bold))
-                    : null,
+                backgroundColor: AppTheme.lightOrangeSurface,
+                foregroundImage: hasPhoto ? NetworkImage(_photoUrl!) : null,
+                onForegroundImageError: hasPhoto ? (_, _) {} : null,
+                child: Text(
+                  _initials,
+                  style: const TextStyle(
+                    color: AppTheme.primaryOrange,
+                    fontSize: 30,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
               ),
-              // Loader pendant l'envoi
               if (_uploading)
                 Positioned.fill(
                   child: Container(
                     decoration: const BoxDecoration(
-                        color: Colors.black38, shape: BoxShape.circle),
+                      color: Colors.black38,
+                      shape: BoxShape.circle,
+                    ),
                     child: const Center(
                       child: CircularProgressIndicator(
-                          color: Colors.white, strokeWidth: 3),
+                        color: Colors.white,
+                        strokeWidth: 3,
+                      ),
                     ),
                   ),
                 ),
-              // Bouton caméra
               Positioned(
                 right: 0,
                 bottom: 0,
@@ -484,71 +665,183 @@ class _ProfilePageState extends State<ProfilePage> {
                   child: Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: _kPrimary,
+                      color: AppTheme.primaryOrange,
                       shape: BoxShape.circle,
                       border: Border.all(color: Colors.white, width: 2),
                     ),
-                    child: const Icon(Icons.photo_camera,
-                        size: 16, color: Colors.white),
+                    child: const Icon(
+                      Icons.photo_camera_rounded,
+                      size: 16,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 14),
-          Text(_displayName.isEmpty ? 'Utilisateur' : _displayName,
-              style: const TextStyle(
-                  fontSize: 19, fontWeight: FontWeight.bold, color: _kTextDark)),
+          Text(
+            _displayName.isEmpty ? 'Utilisateur' : _displayName,
+            style: const TextStyle(
+              fontSize: 19,
+              fontWeight: FontWeight.w800,
+              color: AppTheme.navyBlue,
+            ),
+          ),
           const SizedBox(height: 2),
-          Text(_displayEmail,
-              style: const TextStyle(color: _kTextGrey, fontSize: 14)),
+          Text(
+            _displayEmail,
+            style: const TextStyle(color: AppTheme.mutedText, fontSize: 13.5),
+          ),
           const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
             decoration: BoxDecoration(
-                color: _kPrimaryLight, borderRadius: BorderRadius.circular(20)),
-            child: const Text('Client',
-                style: TextStyle(
-                    color: _kPrimary, fontWeight: FontWeight.bold, fontSize: 12.5)),
+              color: AppTheme.lightOrangeSurface,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: const Text(
+              'Client',
+              style: TextStyle(
+                color: AppTheme.primaryOrange,
+                fontWeight: FontWeight.w700,
+                fontSize: 12.5,
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          const Divider(height: 1, color: AppTheme.lightGrayBorder),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              _StatColumn(label: 'Demandes', value: '$_demandesCount'),
+              _statDivider(),
+              _StatColumn(label: 'Devis', value: '$_devisCount'),
+              _statDivider(),
+              _StatColumn(label: 'Avis publiés', value: '$_evaluationsCount'),
+            ],
           ),
         ],
       ),
     );
   }
 
-  /// Décoration commune des champs (fond gris clair, bords arrondis 12).
+  Widget _statDivider() => Container(
+        width: 1,
+        height: 28,
+        color: AppTheme.lightGrayBorder,
+      );
+
+  Widget _buildQuickLinksCard() {
+    return _card(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: [
+          ListTile(
+            leading: const Icon(
+              Icons.receipt_long_outlined,
+              color: AppTheme.primaryOrange,
+            ),
+            title: const Text(
+              'Mes devis',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: AppTheme.navyBlue,
+              ),
+            ),
+            subtitle: const Text(
+              'Consulter, accepter ou refuser les devis reçus',
+              style: TextStyle(fontSize: 12, color: AppTheme.mutedText),
+            ),
+            trailing: const Icon(
+              Icons.chevron_right_rounded,
+              color: AppTheme.mutedText,
+            ),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (_) => const DevisPage()),
+            ),
+          ),
+          const Divider(height: 1, color: AppTheme.lightGrayBorder),
+          ListTile(
+            leading: const Icon(
+              Icons.chat_bubble_outline_rounded,
+              color: AppTheme.primaryOrange,
+            ),
+            title: const Text(
+              'Messagerie',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: AppTheme.navyBlue,
+              ),
+            ),
+            subtitle: const Text(
+              'Discuter en direct avec vos artisans',
+              style: TextStyle(fontSize: 12, color: AppTheme.mutedText),
+            ),
+            trailing: const Icon(
+              Icons.chevron_right_rounded,
+              color: AppTheme.mutedText,
+            ),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (_) => const MessagesPage()),
+            ),
+          ),
+          const Divider(height: 1, color: AppTheme.lightGrayBorder),
+          ListTile(
+            leading: const Icon(
+              Icons.star_outline_rounded,
+              color: AppTheme.primaryOrange,
+            ),
+            title: const Text(
+              'Mes évaluations',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: AppTheme.navyBlue,
+              ),
+            ),
+            subtitle: const Text(
+              'Noter vos interventions clôturées',
+              style: TextStyle(fontSize: 12, color: AppTheme.mutedText),
+            ),
+            trailing: const Icon(
+              Icons.chevron_right_rounded,
+              color: AppTheme.mutedText,
+            ),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (_) => const EvaluationPage()),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   InputDecoration _fieldDecoration(String label, {IconData? icon}) {
     final border = OutlineInputBorder(
       borderRadius: BorderRadius.circular(12),
-      borderSide: BorderSide.none,
+      borderSide: const BorderSide(color: AppTheme.lightGrayBorder),
     );
     return InputDecoration(
       labelText: label,
-      labelStyle: const TextStyle(color: _kTextGrey),
-      prefixIcon: icon == null ? null : Icon(icon, size: 20, color: _kTextGrey),
+      prefixIcon: icon == null ? null : Icon(icon, size: 20),
       filled: true,
-      fillColor: _kFieldBg,
+      fillColor: _editing ? AppTheme.backgroundWhite : AppTheme.lightSurface,
       border: border,
       enabledBorder: border,
       disabledBorder: border,
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: _kPrimary, width: 1.2),
-      ),
-      errorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: _kRed),
-      ),
-      focusedErrorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: _kRed, width: 1.2),
+        borderSide: const BorderSide(color: AppTheme.primaryOrange, width: 1.4),
       ),
     );
   }
 
-  static const TextStyle _fieldStyle = TextStyle(color: _kTextDark, fontSize: 15);
+  static const TextStyle _fieldStyle =
+      TextStyle(color: AppTheme.navyBlue, fontSize: 15);
 
-  // Carte 2 — Formulaire
   Widget _buildInfoCard() {
     return _card(
       child: Form(
@@ -559,78 +852,88 @@ class _ProfilePageState extends State<ProfilePage> {
             Row(
               children: [
                 const Expanded(
-                  child: Text('Informations personnelles',
-                      style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: _kTextDark)),
+                  child: Text(
+                    'Informations personnelles',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.navyBlue,
+                    ),
+                  ),
                 ),
                 TextButton(
                   onPressed: _saving
                       ? null
                       : () => _editing
-                      ? _cancelEdit()
-                      : setState(() => _editing = true),
-                  style: TextButton.styleFrom(foregroundColor: _kPrimary),
-                  child: Text(_editing ? 'Annuler' : 'Modifier',
-                      style: const TextStyle(fontWeight: FontWeight.bold)),
+                          ? _cancelEdit()
+                          : setState(() => _editing = true),
+                  child: Text(
+                    _editing ? 'Annuler' : 'Modifier',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
                 ),
               ],
             ),
             const SizedBox(height: 8),
-
-            // Nom complet (requis)
+            if (_hasPrenomColumn) ...[
+              TextFormField(
+                controller: _prenomCtrl,
+                enabled: _editing,
+                style: _fieldStyle,
+                textCapitalization: TextCapitalization.words,
+                decoration:
+                    _fieldDecoration('Prénom', icon: Icons.badge_outlined),
+                validator: FormValidators.firstName,
+              ),
+              const SizedBox(height: 12),
+            ],
             TextFormField(
               controller: _nomCtrl,
               enabled: _editing,
               style: _fieldStyle,
               textCapitalization: TextCapitalization.words,
-              decoration: _fieldDecoration('Nom complet', icon: Icons.person_outline),
-              validator: (v) =>
-              (v == null || v.trim().isEmpty) ? 'Le nom complet est requis' : null,
+              decoration: _fieldDecoration(
+                _hasPrenomColumn ? 'Nom' : 'Nom complet',
+                icon: Icons.person_outline_rounded,
+              ),
+              validator: FormValidators.lastName,
             ),
             const SizedBox(height: 12),
-
-            // Email (toujours lecture seule)
             TextFormField(
               controller: _emailCtrl,
               enabled: false,
-              style: const TextStyle(color: _kTextGrey, fontSize: 15),
+              style: const TextStyle(color: AppTheme.mutedText, fontSize: 15),
               decoration: _fieldDecoration('Email', icon: Icons.mail_outline),
             ),
             const SizedBox(height: 12),
-
-            // Téléphone
             TextFormField(
               controller: _telCtrl,
               enabled: _editing,
               style: _fieldStyle,
               keyboardType: TextInputType.phone,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              maxLength: 10,
-              decoration: _fieldDecoration('Téléphone', icon: Icons.phone_outlined)
-                  .copyWith(counterText: ''),
-              validator: (v) {
-                if (v == null || v.isEmpty) return null; // optionnel
-                return RegExp(r'^\d{10}$').hasMatch(v)
-                    ? null
-                    : 'Le numéro doit contenir 10 chiffres';
-              },
+              maxLength: 15,
+              decoration: _fieldDecoration(
+                'Téléphone',
+                icon: Icons.phone_outlined,
+              ).copyWith(counterText: ''),
+              validator: (v) =>
+                  (v == null || v.trim().isEmpty) ? null : FormValidators.phone(v),
             ),
             const SizedBox(height: 12),
-
-            // Ville
             TextFormField(
               controller: _villeCtrl,
               enabled: _editing,
               style: _fieldStyle,
               textCapitalization: TextCapitalization.words,
-              decoration:
-              _fieldDecoration('Ville', icon: Icons.location_city_outlined),
+              decoration: _fieldDecoration(
+                'Ville',
+                icon: Icons.location_city_outlined,
+              ),
+              validator: (v) =>
+                  (v == null || v.trim().isEmpty) ? null : FormValidators.city(v),
             ),
             const SizedBox(height: 12),
-
-            // Code postal
             TextFormField(
               controller: _cpCtrl,
               enabled: _editing,
@@ -638,38 +941,40 @@ class _ProfilePageState extends State<ProfilePage> {
               keyboardType: TextInputType.number,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
               maxLength: 5,
-              decoration: _fieldDecoration('Code postal',
-                  icon: Icons.markunread_mailbox_outlined)
-                  .copyWith(counterText: ''),
+              decoration: _fieldDecoration(
+                'Code postal',
+                icon: Icons.markunread_mailbox_outlined,
+              ).copyWith(counterText: ''),
               validator: (v) {
-                if (v == null || v.isEmpty) return null;
-                return v.length == 5 ? null : 'Le code postal doit contenir 5 chiffres';
+                if (v == null || v.trim().isEmpty) return null;
+                return v.trim().length == 5
+                    ? null
+                    : 'Le code postal doit contenir 5 chiffres.';
               },
             ),
             const SizedBox(height: 12),
-
-            // CIN
             TextFormField(
               controller: _cinCtrl,
               enabled: _editing,
               style: _fieldStyle,
               textCapitalization: TextCapitalization.characters,
-              decoration: _fieldDecoration('CIN', icon: Icons.badge_outlined),
+              decoration: _fieldDecoration(
+                'CIN',
+                icon: Icons.credit_card_outlined,
+              ),
+              validator: (v) =>
+                  (v == null || v.trim().isEmpty) ? null : FormValidators.cin(v),
             ),
             const SizedBox(height: 12),
-
-            // Sexe
             DropdownButtonFormField<String>(
-              value: _sexe,
+              initialValue: _sexe,
               style: _fieldStyle,
               decoration: _fieldDecoration('Sexe', icon: Icons.wc_outlined),
-              items: const ['Homme', 'Femme']
+              items: AppConstants.genders
                   .map((s) => DropdownMenuItem(value: s, child: Text(s)))
                   .toList(),
               onChanged: _editing ? (v) => setState(() => _sexe = v) : null,
             ),
-
-            // Bouton enregistrer (mode édition uniquement)
             if (_editing) ...[
               const SizedBox(height: 20),
               SizedBox(
@@ -677,24 +982,16 @@ class _ProfilePageState extends State<ProfilePage> {
                 height: 52,
                 child: ElevatedButton(
                   onPressed: _saving ? null : _save,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _kPrimary,
-                    disabledBackgroundColor: _kPrimary.withOpacity(0.7),
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14)),
-                  ),
                   child: _saving
                       ? const SizedBox(
-                    width: 24,
-                    height: 24,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2.5, color: Colors.white),
-                  )
-                      : const Text('Enregistrer les modifications',
-                      style:
-                      TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                          width: 24,
+                          height: 24,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('Enregistrer les modifications'),
                 ),
               ),
             ],
@@ -704,31 +1001,146 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  // Carte 3 — Actions du compte
   Widget _buildActionsCard() {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _kBorder),
-      ),
+    return _card(
+      padding: EdgeInsets.zero,
       child: Column(
         children: [
           ListTile(
-            leading: const Icon(Icons.logout, color: _kTextDark),
-            title: const Text('Se déconnecter',
-                style: TextStyle(fontWeight: FontWeight.w600, color: _kTextDark)),
-            trailing: const Icon(Icons.chevron_right, color: _kTextGrey),
+            leading: const Icon(Icons.logout_rounded, color: AppTheme.navyBlue),
+            title: const Text(
+              'Se déconnecter',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: AppTheme.navyBlue,
+              ),
+            ),
+            trailing: const Icon(
+              Icons.chevron_right_rounded,
+              color: AppTheme.mutedText,
+            ),
             onTap: _signOut,
           ),
-          const Divider(height: 1, color: _kBorder),
+          const Divider(height: 1, color: AppTheme.lightGrayBorder),
           ListTile(
-            leading: const Icon(Icons.delete_outline, color: _kRed),
-            title: const Text('Supprimer mon profil',
-                style: TextStyle(fontWeight: FontWeight.w600, color: _kRed)),
+            leading: const Icon(
+              Icons.delete_outline_rounded,
+              color: AppTheme.errorColor,
+            ),
+            title: const Text(
+              'Supprimer mon compte',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: AppTheme.errorColor,
+              ),
+            ),
             onTap: _deleteProfile,
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _StatColumn extends StatelessWidget {
+  const _StatColumn({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Column(
+        children: [
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: AppTheme.navyBlue,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 12,
+              color: AppTheme.mutedText,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ProfileStateView extends StatelessWidget {
+  const _ProfileStateView({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    this.iconColor = AppTheme.mutedText,
+    this.actionLabel,
+    this.onAction,
+  });
+
+  final IconData icon;
+  final Color iconColor;
+  final String title;
+  final String subtitle;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: iconColor.withValues(alpha: 0.1),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 42, color: iconColor),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppTheme.navyBlue,
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              subtitle,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppTheme.mutedText,
+                fontSize: 13.5,
+                height: 1.4,
+              ),
+            ),
+            if (actionLabel != null && onAction != null) ...[
+              const SizedBox(height: 18),
+              SizedBox(
+                width: 190,
+                child: ElevatedButton(
+                  onPressed: onAction,
+                  child: Text(actionLabel!),
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
