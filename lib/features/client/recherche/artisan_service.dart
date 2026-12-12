@@ -1,4 +1,4 @@
-import 'package:supabase_flutter/supabase_flutter.dart';
+﻿import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:fix_it/features/client/recherche/artisan_resume.dart';
 import 'package:fix_it/models/metier.dart';

@@ -1,4 +1,4 @@
-import 'package:fix_it/models/metier.dart';
+﻿import 'package:fix_it/models/metier.dart';
 
 /// Artisan tel qu'il apparaît dans la recherche et sur la fiche détail.
 /// Le modèle `Artisan` de la Personne 1 n'est pas modifié : ceci est un
