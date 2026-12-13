@@ -41,7 +41,7 @@ class _ReservationsPageState extends State<ReservationsPage> {
       s.toString().split('.').last.replaceAll('_', '').toLowerCase();
 
   List<Reservation> get _visibles {
-    final filtre = widget.statuts;
+    final filtre = widget.statuts ?? const ['en_cours', 'cloture'];
     if (filtre == null) return _liste;
     final voulus = filtre.map(_norm).toSet();
     return _liste
