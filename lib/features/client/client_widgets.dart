@@ -44,7 +44,7 @@ class FixitHeader extends StatelessWidget {
         children: [
           Row(
             children: [
-              const FixItLogo(
+              const FixItLogo.appBar(
                 widthFactor: 0.14,
                 minWidth: 32,
                 maxWidth: 44,
@@ -86,7 +86,7 @@ AppBar fixitAppBar(String titre, {List<Widget>? actions}) {
     title: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const FixItLogo(
+        const FixItLogo.appBar(
           widthFactor: 0.14,
           minWidth: 32,
           maxWidth: 44,

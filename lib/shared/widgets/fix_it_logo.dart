@@ -7,12 +7,23 @@ import '../../core/theme/app_theme.dart';
 class FixItLogo extends StatelessWidget {
   const FixItLogo({
     super.key,
+    this.assetPath = AppConstants.logoAssetPath,
     this.widthFactor = 0.45,
     this.minWidth = 120,
     this.maxWidth = 200,
     this.maxHeight = 96,
   });
 
+  /// Variante compacte (icône seule) destinée aux AppBars et en-têtes.
+  const FixItLogo.appBar({
+    super.key,
+    this.widthFactor = 0.14,
+    this.minWidth = 32,
+    this.maxWidth = 44,
+    this.maxHeight = 32,
+  }) : assetPath = AppConstants.logoAppBarAssetPath;
+
+  final String assetPath;
   final double widthFactor;
   final double minWidth;
   final double maxWidth;
@@ -26,20 +37,20 @@ class FixItLogo extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppTheme.lightGrayBorder),
       ),
-      child: const Row(
+      child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
+          const Icon(
             Icons.image_outlined,
             color: AppTheme.mutedText,
             size: 20,
           ),
-          SizedBox(width: 8),
+          const SizedBox(width: 8),
           Flexible(
             child: Text(
-              AppConstants.logoAssetPath,
+              assetPath,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
+              style: const TextStyle(
                 color: AppTheme.mutedText,
                 fontSize: 12,
                 fontWeight: FontWeight.w500,
@@ -62,7 +73,7 @@ class FixItLogo extends StatelessWidget {
         maxHeight: maxHeight,
       ),
       child: Image.asset(
-        AppConstants.logoAssetPath,
+        assetPath,
         fit: BoxFit.contain,
         semanticLabel: AppConstants.appName,
         errorBuilder: (_, _, _) => Image.asset(

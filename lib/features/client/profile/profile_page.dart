@@ -527,7 +527,7 @@ class _ProfilePageState extends State<ProfilePage> {
         title: const Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            FixItLogo(
+            FixItLogo.appBar(
               widthFactor: 0.12,
               minWidth: 28,
               maxWidth: 40,

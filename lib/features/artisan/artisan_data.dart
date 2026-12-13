@@ -319,7 +319,7 @@ AppBar artisanAppBar(String title) => AppBar(
       title: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const FixItLogo(
+          const FixItLogo.appBar(
             widthFactor: 0.14,
             minWidth: 32,
             maxWidth: 44,

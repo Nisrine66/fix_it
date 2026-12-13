@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../shared/widgets/fix_it_logo.dart';
 import '../../../shared/widgets/user_avatar.dart';
 
 import '../../../core/routes/app_routes.dart';
@@ -233,13 +234,25 @@ class _DevisPageState extends State<DevisPage> {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: true,
-        title: const Text(
-          'Mes Devis',
-          style: TextStyle(
-            color: AppTheme.navyBlue,
-            fontWeight: FontWeight.w800,
-            fontSize: 18,
-          ),
+        title: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FixItLogo.appBar(
+              widthFactor: 0.12,
+              minWidth: 28,
+              maxWidth: 40,
+              maxHeight: 28,
+            ),
+            SizedBox(width: 8),
+            Text(
+              'Mes Devis',
+              style: TextStyle(
+                color: AppTheme.navyBlue,
+                fontWeight: FontWeight.w800,
+                fontSize: 18,
+              ),
+            ),
+          ],
         ),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(1),

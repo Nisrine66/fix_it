@@ -3,8 +3,9 @@ class AppConstants {
   const AppConstants._();
 
   static const String appName = 'Fix It';
-  static const String logoAssetPath = 'assets/images/fix_it_logo.jpeg';
-  static const String logoFallbackAssetPath = 'assets/images/fix_it_logo.png';
+  static const String logoAssetPath = 'assets/images/logo_fix-it.png';
+  static const String logoAppBarAssetPath = 'assets/images/logo_prj.png';
+  static const String logoFallbackAssetPath = 'assets/images/fix_it_logo.jpeg';
   static const String loginSubtitle =
       'Connectez-vous pour trouver des experts locaux';
 

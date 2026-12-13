@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fix_it/shared/widgets/fix_it_logo.dart';
 import 'package:fix_it/shared/widgets/user_avatar.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -332,13 +333,25 @@ class _MessagesPageState extends State<MessagesPage> {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: true,
-        title: const Text(
-          'Messages',
-          style: TextStyle(
-            color: AppTheme.navyBlue,
-            fontWeight: FontWeight.w800,
-            fontSize: 18,
-          ),
+        title: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FixItLogo.appBar(
+              widthFactor: 0.12,
+              minWidth: 28,
+              maxWidth: 40,
+              maxHeight: 28,
+            ),
+            SizedBox(width: 8),
+            Text(
+              'Messages',
+              style: TextStyle(
+                color: AppTheme.navyBlue,
+                fontWeight: FontWeight.w800,
+                fontSize: 18,
+              ),
+            ),
+          ],
         ),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(1),
