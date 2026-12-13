@@ -99,7 +99,7 @@ class _MessagesPageState extends State<MessagesPage> {
         builder: (context, convs, reload) => ListView.separated(
           physics: const AlwaysScrollableScrollPhysics(),
           itemCount: convs.length,
-          separatorBuilder: (_, __) => const Divider(height: 1, indent: 76),
+          separatorBuilder: (_, _) => const Divider(height: 1, indent: 76),
           itemBuilder: (_, i) {
             final c = convs[i];
             final p = c['_client'] as Map<String, dynamic>?;

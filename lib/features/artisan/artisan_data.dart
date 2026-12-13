@@ -154,7 +154,7 @@ class FilterBar extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
         itemCount: labels.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (_, i) => ChoiceChip(
           label: Text(labels[i]),
           selected: selected == i,
@@ -438,7 +438,7 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
               }
               return ListView.separated(
                 itemCount: list.length,
-                separatorBuilder: (_, __) => const Divider(height: 1),
+                separatorBuilder: (_, _) => const Divider(height: 1),
                 itemBuilder: (_, i) {
                   final n = list[i];
                   return ListTile(
