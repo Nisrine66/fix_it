@@ -14,11 +14,13 @@ class ReservationsPage extends StatefulWidget {
   const ReservationsPage({
     super.key,
     this.titre = 'Mes réservations',
+    this.statuts,
     this.onOuvrirChat,
     this.onEvaluer,
   });
 
   final String titre;
+  final List<String>? statuts;
   final void Function(Reservation reservation)? onOuvrirChat;
   final void Function(Reservation reservation)? onEvaluer;
 
@@ -34,6 +36,18 @@ class _ReservationsPageState extends State<ReservationsPage> {
   bool _chargement = true;
   String? _erreur;
   int? _annulationEnCours;
+
+  String _norm(Object s) =>
+      s.toString().split('.').last.replaceAll('_', '').toLowerCase();
+
+  List<Reservation> get _visibles {
+    final filtre = widget.statuts;
+    if (filtre == null) return _liste;
+    final voulus = filtre.map(_norm).toSet();
+    return _liste
+        .where((r) => voulus.contains(_norm(r.demande.statut)))
+        .toList();
+  }
 
   @override
   void initState() {
@@ -167,7 +181,7 @@ class _ReservationsPageState extends State<ReservationsPage> {
                   padding: const EdgeInsets.only(bottom: 16),
                   children: [
                     FixitHeader(titre: widget.titre),
-                    if (_liste.isEmpty)
+                    if (_visibles.isEmpty)
                       const Padding(
                         padding: EdgeInsets.only(top: 100),
                         child: VideVue(
@@ -180,7 +194,7 @@ class _ReservationsPageState extends State<ReservationsPage> {
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         child: Column(
                           children: [
-                            for (final r in _liste)
+                            for (final r in _visibles)
                               _CarteReservation(
                                 reservation: r,
                                 annulationEnCours:
