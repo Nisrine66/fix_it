@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/routes/app_routes.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../models/evaluation.dart';
 import '../../../models/message.dart';
 import '../../../services/message_service.dart';
 import '../../../services/supabase_service.dart';
@@ -656,11 +657,69 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
   late final Stream<List<Message>> _stream;
   int _lastCount = -1;
   bool _sending = false;
+  Evaluation? _existingEvaluation;
+  bool _loadingEvaluation = true;
 
   @override
   void initState() {
     super.initState();
     _stream = _service.streamMessages(widget.demandeId);
+    _loadExistingEvaluation();
+  }
+
+  Future<void> _loadExistingEvaluation() async {
+    if (!SupabaseService.isInitialized) {
+      if (mounted) setState(() => _loadingEvaluation = false);
+      return;
+    }
+    try {
+      final row = await SupabaseService.client
+          .from('evaluations')
+          .select(
+            'id_evaluation, note, commentaire, date_evaluation, client_id, artisan_id, demande_id',
+          )
+          .eq('demande_id', widget.demandeId)
+          .maybeSingle();
+      if (!mounted) return;
+      setState(() {
+        _existingEvaluation = row == null
+            ? null
+            : Evaluation.fromJson(Map<String, dynamic>.from(row));
+        _loadingEvaluation = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingEvaluation = false);
+    }
+  }
+
+  Future<void> _openEvaluationSheet() async {
+    if (_existingEvaluation != null) return;
+    final saved = await showModalBottomSheet<Evaluation>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.backgroundWhite,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (_) => _ChatEvaluationSheet(
+        clientId: widget.currentUserId,
+        artisanId: widget.idArtisan,
+        nomArtisan: widget.nomArtisan,
+        demandeId: widget.demandeId,
+      ),
+    );
+    if (saved != null && mounted) {
+      setState(() => _existingEvaluation = saved);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Merci ! Votre évaluation a été enregistrée.'),
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: _kOnline,
+          ),
+        );
+    }
   }
 
   @override
@@ -817,8 +876,120 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
                 ],
               ),
             ),
+          if (!_loadingEvaluation) _buildEvaluationBanner(),
           Expanded(child: _buildMessagesArea()),
           _buildInputBar(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEvaluationBanner() {
+    final existing = _existingEvaluation;
+    if (existing != null) {
+      final noteInt = existing.note.round().clamp(1, 5);
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        decoration: const BoxDecoration(
+          color: AppTheme.backgroundWhite,
+          border: Border(
+            bottom: BorderSide(color: AppTheme.lightGrayBorder),
+          ),
+        ),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.check_circle_rounded,
+              color: _kOnline,
+              size: 18,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Text(
+                        'Votre évaluation : ',
+                        style: TextStyle(
+                          color: AppTheme.navyBlue,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      for (var i = 1; i <= 5; i++)
+                        Icon(
+                          i <= noteInt
+                              ? Icons.star_rounded
+                              : Icons.star_outline_rounded,
+                          size: 15,
+                          color: AppTheme.primaryOrange,
+                        ),
+                    ],
+                  ),
+                  if (existing.commentaire.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      existing.commentaire,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppTheme.mutedText,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: const BoxDecoration(
+        color: AppTheme.backgroundWhite,
+        border: Border(
+          bottom: BorderSide(color: AppTheme.lightGrayBorder),
+        ),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.star_outline_rounded,
+            color: AppTheme.primaryOrange,
+            size: 18,
+          ),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text(
+              'Satisfait de cet artisan ?',
+              style: TextStyle(
+                color: AppTheme.navyBlue,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: _openEvaluationSheet,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.primaryOrange,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              minimumSize: const Size(0, 34),
+              textStyle: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            child: const Text("Évaluer l'artisan"),
+          ),
         ],
       ),
     );
@@ -1113,6 +1284,232 @@ class _EmptyMessageState extends StatelessWidget {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _ChatEvaluationSheet extends StatefulWidget {
+  const _ChatEvaluationSheet({
+    required this.clientId,
+    required this.artisanId,
+    required this.nomArtisan,
+    required this.demandeId,
+  });
+
+  final String clientId;
+  final String artisanId;
+  final String nomArtisan;
+  final int demandeId;
+
+  @override
+  State<_ChatEvaluationSheet> createState() => _ChatEvaluationSheetState();
+}
+
+class _ChatEvaluationSheetState extends State<_ChatEvaluationSheet> {
+  final _commentCtrl = TextEditingController();
+  int _rating = 0;
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _commentCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    if (_rating < 1 || _rating > 5) {
+      setState(() => _error = 'Veuillez sélectionner une note entre 1 et 5.');
+      return;
+    }
+
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+
+    try {
+      final client = SupabaseService.client;
+      final userId = client.auth.currentUser?.id;
+      if (userId == null || userId != widget.clientId) {
+        throw Exception('Session client invalide. Veuillez vous reconnecter.');
+      }
+
+      // Vérifie que le client connecté est bien propriétaire de la demande.
+      final demandeRow = await client
+          .from('demandes')
+          .select('id_demande, client_id, artisan_id')
+          .eq('id_demande', widget.demandeId)
+          .eq('client_id', userId)
+          .eq('artisan_id', widget.artisanId)
+          .maybeSingle();
+      if (demandeRow == null) {
+        throw Exception(
+          "Impossible de vérifier cette demande pour l'artisan sélectionné.",
+        );
+      }
+
+      final existing = await client
+          .from('evaluations')
+          .select('id_evaluation')
+          .eq('demande_id', widget.demandeId)
+          .maybeSingle();
+      if (existing != null) {
+        throw Exception('Vous avez déjà évalué cette intervention.');
+      }
+
+      final evaluation = Evaluation(
+        note: _rating.toDouble(),
+        commentaire: _commentCtrl.text.trim(),
+        dateEvaluation: DateTime.now(),
+        clientId: userId,
+        artisanId: widget.artisanId,
+        demandeId: widget.demandeId,
+      );
+
+      final inserted = await client
+          .from('evaluations')
+          .insert(evaluation.toJson())
+          .select(
+            'id_evaluation, note, commentaire, date_evaluation, client_id, artisan_id, demande_id',
+          )
+          .single();
+
+      try {
+        await client.from('notifications').insert({
+          'contenu':
+              'Vous avez reçu une nouvelle évaluation (${evaluation.note.toInt()}/5).',
+          'lu': false,
+          'demande_id': widget.demandeId,
+          'artisan_id': widget.artisanId,
+        });
+      } catch (_) {}
+
+      if (!mounted) return;
+      Navigator.pop(
+        context,
+        Evaluation.fromJson(Map<String, dynamic>.from(inserted)),
+      );
+    } on PostgrestException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.code == '23505'
+            ? 'Vous avez déjà évalué cette intervention.'
+            : 'Erreur Supabase : ${e.message}';
+        _submitting = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString().replaceFirst('Exception: ', '');
+        _submitting = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        20,
+        20,
+        20 + MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Évaluer ${widget.nomArtisan}',
+            style: const TextStyle(
+              color: AppTheme.navyBlue,
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Choisissez une note de 1 à 5 étoiles',
+            style: TextStyle(color: AppTheme.mutedText, fontSize: 13),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              for (var i = 1; i <= 5; i++)
+                IconButton(
+                  onPressed:
+                      _submitting ? null : () => setState(() => _rating = i),
+                  icon: Icon(
+                    i <= _rating
+                        ? Icons.star_rounded
+                        : Icons.star_outline_rounded,
+                    color: AppTheme.primaryOrange,
+                    size: 36,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _commentCtrl,
+            enabled: !_submitting,
+            maxLines: 3,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: InputDecoration(
+              hintText: 'Écrire un commentaire (facultatif)...',
+              filled: true,
+              fillColor: AppTheme.lightSurface,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: AppTheme.lightGrayBorder),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: AppTheme.lightGrayBorder),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: AppTheme.primaryOrange),
+              ),
+            ),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _error!,
+              style: const TextStyle(
+                color: AppTheme.errorColor,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
+          SizedBox(
+            height: 48,
+            child: ElevatedButton(
+              onPressed: _submitting ? null : _submit,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.primaryOrange,
+                foregroundColor: Colors.white,
+              ),
+              child: _submitting
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text('Envoyer mon évaluation'),
+            ),
+          ),
+        ],
       ),
     );
   }
