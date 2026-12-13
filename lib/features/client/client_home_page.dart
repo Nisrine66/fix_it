@@ -18,9 +18,7 @@ class ClientHomePage extends StatefulWidget {
 }
 
 class _ClientHomePageState extends State<ClientHomePage> {
-  static const Color _orange = Color(0xFFF26B3A);
-  static const Color _orangeClair = Color(0xFFFDE7DD);
-  static const Color _navy = Color(0xFF1D3B5E);
+  static const Color _orange = Color(0xFFFF7A00);
 
   late int _index = widget.initialIndex;
 
@@ -46,49 +44,47 @@ class _ClientHomePageState extends State<ClientHomePage> {
     return Scaffold(
       // La page est reconstruite a chaque changement d'onglet (donnees a jour).
       body: KeyedSubtree(key: ValueKey(_index), child: _page()),
-      bottomNavigationBar: NavigationBarTheme(
-        data: const NavigationBarThemeData(
-          labelTextStyle: WidgetStatePropertyAll(
-            TextStyle(fontSize: 11, color: _navy),
+      bottomNavigationBar: BottomNavigationBar(
+        type: BottomNavigationBarType.fixed,
+        currentIndex: _index,
+        selectedItemColor: _orange,
+        unselectedItemColor: Colors.black45,
+        selectedFontSize: 11,
+        unselectedFontSize: 11,
+        backgroundColor: Colors.white,
+        onTap: (i) => setState(() => _index = i),
+        items: const [
+          BottomNavigationBarItem(
+            icon: Icon(Icons.search),
+            activeIcon: Icon(Icons.search),
+            label: 'Recherche',
           ),
-        ),
-        child: NavigationBar(
-          selectedIndex: _index,
-          indicatorColor: _orangeClair,
-          onDestinationSelected: (i) => setState(() => _index = i),
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.search, color: _navy),
-              selectedIcon: Icon(Icons.search, color: _orange),
-              label: 'Recherche',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.calendar_month_outlined, color: _navy),
-              selectedIcon: Icon(Icons.calendar_month, color: _orange),
-              label: 'Réserv.',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.assignment_outlined, color: _navy),
-              selectedIcon: Icon(Icons.assignment, color: _orange),
-              label: 'Demandes',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.description_outlined, color: _navy),
-              selectedIcon: Icon(Icons.description, color: _orange),
-              label: 'Devis',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.chat_bubble_outline, color: _navy),
-              selectedIcon: Icon(Icons.chat_bubble, color: _orange),
-              label: 'Messages',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.person_outline, color: _navy),
-              selectedIcon: Icon(Icons.person, color: _orange),
-              label: 'Profil',
-            ),
-          ],
-        ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.calendar_month_outlined),
+            activeIcon: Icon(Icons.calendar_month),
+            label: 'Réserv.',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.assignment_outlined),
+            activeIcon: Icon(Icons.assignment),
+            label: 'Demandes',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.description_outlined),
+            activeIcon: Icon(Icons.description),
+            label: 'Devis',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.chat_bubble_outline),
+            activeIcon: Icon(Icons.chat_bubble),
+            label: 'Messages',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.person_outline),
+            activeIcon: Icon(Icons.person),
+            label: 'Profil',
+          ),
+        ],
       ),
     );
   }

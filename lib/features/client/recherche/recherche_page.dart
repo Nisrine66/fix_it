@@ -1,10 +1,12 @@
 ﻿import 'package:material_ui/material_ui.dart';
 
+import 'package:fix_it/core/theme/app_theme.dart';
 import 'package:fix_it/features/client/client_widgets.dart';
 import 'package:fix_it/features/client/recherche/artisan_resume.dart';
 import 'package:fix_it/features/client/recherche/artisan_service.dart';
 import 'package:fix_it/features/client/recherche/details_artisan_page.dart';
 import 'package:fix_it/models/metier.dart';
+import 'package:fix_it/shared/widgets/fix_it_logo.dart';
 
 /// Écran principal de recherche d'artisans (maquette `client_RECHERCHE.png`).
 class RecherchePage extends StatefulWidget {
@@ -90,28 +92,60 @@ class _RecherchePageState extends State<RecherchePage> {
 
     return Scaffold(
       backgroundColor: FixitColors.fond,
-      body: SafeArea(
-        child: _chargement
-            ? const Center(
-                child: CircularProgressIndicator(color: FixitColors.orange),
-              )
-            : _erreur != null
-            ? ErreurVue(message: _erreur!, onRetry: _charger)
-            : RefreshIndicator(
-                color: FixitColors.orange,
-                onRefresh: _charger,
-                child: ListView(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  children: [
-                    const FixitHeader(
-                      titre: 'Trouver un artisan',
-                      sousTitre: 'Trouvez votre expert aujourd\u2019hui',
+      appBar: AppBar(
+        backgroundColor: AppTheme.backgroundWhite,
+        foregroundColor: AppTheme.navyBlue,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        centerTitle: true,
+        title: const Row(
+          children: [
+            FixItLogo.appBar(
+              widthFactor: 0.144, // 0.12 * 1.2
+              minWidth: 34,       // 28 * 1.2 = 33.6
+              maxWidth: 48,       // 40 * 1.2 = 48
+              maxHeight: 34,      // 28 * 1.2 = 33.6
+            ),
+            SizedBox(width: 8),
+            Text(
+              'Trouver un artisan',
+              style: TextStyle(
+                color: AppTheme.navyBlue,
+                fontWeight: FontWeight.w800,
+                fontSize: 18,
+              ),
+            ),
+          ],
+        ),
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: AppTheme.lightGrayBorder),
+        ),
+      ),
+      body: _chargement
+          ? const Center(
+              child: CircularProgressIndicator(color: FixitColors.orange),
+            )
+          : _erreur != null
+          ? ErreurVue(message: _erreur!, onRetry: _charger)
+          : RefreshIndicator(
+              color: FixitColors.orange,
+              onRefresh: _charger,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+                children: [
+                  const Text(
+                    'Trouvez votre expert aujourd\u2019hui',
+                    style: TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                      color: FixitColors.navy,
                     ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
+                  ),
+                  const SizedBox(height: 12),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                           TextField(
                             controller: _champ,
                             onChanged: (_) => setState(() {}),
@@ -253,11 +287,9 @@ class _RecherchePageState extends State<RecherchePage> {
                             for (final a in filtres) _CarteArtisan(artisan: a),
                         ],
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-      ),
     );
   }
 
