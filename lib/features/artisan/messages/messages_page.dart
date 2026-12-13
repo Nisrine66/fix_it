@@ -223,8 +223,22 @@ class _ChatPageState extends State<ChatPage> {
               final msgs = snap.data!;
               if (msgs.isEmpty) {
                 return const Center(
-                    child: Text('Aucun message. Dites bonjour 👋',
-                        style: TextStyle(color: Colors.black54)));
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'Aucun message. Dites bonjour',
+                        style: TextStyle(color: Colors.black54),
+                      ),
+                      SizedBox(width: 6),
+                      Icon(
+                        Icons.waving_hand_rounded,
+                        size: 18,
+                        color: kOrange,
+                      ),
+                    ],
+                  ),
+                );
               }
               return ListView.builder(
                 reverse: true,

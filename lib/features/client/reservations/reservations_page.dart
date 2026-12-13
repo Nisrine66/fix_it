@@ -42,7 +42,6 @@ class _ReservationsPageState extends State<ReservationsPage> {
 
   List<Reservation> get _visibles {
     final filtre = widget.statuts ?? const ['en_cours', 'cloture'];
-    if (filtre == null) return _liste;
     final voulus = filtre.map(_norm).toSet();
     return _liste
         .where((r) => voulus.contains(_norm(r.demande.statut)))

@@ -1,4 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+
+import '../../../shared/widgets/user_avatar.dart';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/routes/app_routes.dart';
@@ -102,7 +105,9 @@ class _EvaluationPageState extends State<EvaluationPage> {
       _unauthenticated = false;
     });
 
-    final client = SupabaseService.isInitialized ? SupabaseService.client : null;
+    final client = SupabaseService.isInitialized
+        ? SupabaseService.client
+        : null;
     final userId = client?.auth.currentUser?.id;
     if (client == null || userId == null) {
       if (!mounted) return;
@@ -301,8 +306,8 @@ class _EvaluationPageState extends State<EvaluationPage> {
         if (evaluatedDemandeIds.contains(dId)) continue;
         final aId = d['artisan_id'].toString();
         final user = userById[aId];
-        final date = DateTime.tryParse(d['date_demande']?.toString() ?? '')
-                ?.toLocal() ??
+        final date =
+            DateTime.tryParse(d['date_demande']?.toString() ?? '')?.toLocal() ??
             DateTime.now();
         pending.add(
           _EvaluationItem(
@@ -312,7 +317,9 @@ class _EvaluationPageState extends State<EvaluationPage> {
             metier: (metiersByArtisan[aId] ?? const []).join(' • '),
             ville: (user?['ville'] ?? '').toString().trim(),
             photoArtisan: (user?['photo_profil'] as String?)?.trim(),
-            titreService: (d['description'] ?? 'Intervention').toString().trim(),
+            titreService: (d['description'] ?? 'Intervention')
+                .toString()
+                .trim(),
             dateLabel: _fmtDate(date),
             montant: prixByDemande[dId],
           ),
@@ -323,7 +330,8 @@ class _EvaluationPageState extends State<EvaluationPage> {
       for (final ev in evaluations) {
         final user = userById[ev.artisanId];
         final dem = demandeById[ev.demandeId];
-        final demDate = DateTime.tryParse(dem?['date_demande']?.toString() ?? '')
+        final demDate =
+            DateTime.tryParse(dem?['date_demande']?.toString() ?? '')
                 ?.toLocal() ??
             ev.dateEvaluation;
         published.add(
@@ -334,8 +342,9 @@ class _EvaluationPageState extends State<EvaluationPage> {
             metier: (metiersByArtisan[ev.artisanId] ?? const []).join(' • '),
             ville: (user?['ville'] ?? '').toString().trim(),
             photoArtisan: (user?['photo_profil'] as String?)?.trim(),
-            titreService:
-                (dem?['description'] ?? 'Intervention').toString().trim(),
+            titreService: (dem?['description'] ?? 'Intervention')
+                .toString()
+                .trim(),
             dateLabel: _fmtDate(demDate),
             montant: prixByDemande[ev.demandeId],
             evaluation: ev,
@@ -417,18 +426,18 @@ class _EvaluationPageState extends State<EvaluationPage> {
   }
 
   String get _ratingLabel => switch (_rating) {
-        1 => 'Très insatisfait',
-        2 => 'Insatisfait',
-        3 => 'Correct',
-        4 => 'Très satisfait !',
-        5 => 'Excellent !',
-        _ => 'Touchez une étoile pour noter',
-      };
+    1 => 'Très insatisfait',
+    2 => 'Insatisfait',
+    3 => 'Correct',
+    4 => 'Très satisfait !',
+    5 => 'Excellent !',
+    _ => 'Touchez une étoile pour noter',
+  };
 
   String get _displayArtisan =>
       (_resolvedNomArtisan == null || _resolvedNomArtisan!.isEmpty)
-          ? 'Artisan'
-          : _resolvedNomArtisan!;
+      ? 'Artisan'
+      : _resolvedNomArtisan!;
 
   String get _prenomArtisan => _displayArtisan.split(' ').first;
 
@@ -466,10 +475,7 @@ class _EvaluationPageState extends State<EvaluationPage> {
     final client = SupabaseService.client;
     final userId = client.auth.currentUser?.id;
     if (userId == null) {
-      _showSnack(
-        'Vous devez être connecté pour publier un avis.',
-        error: true,
-      );
+      _showSnack('Vous devez être connecté pour publier un avis.', error: true);
       return;
     }
 
@@ -493,7 +499,9 @@ class _EvaluationPageState extends State<EvaluationPage> {
             .update({
               'note': evaluation.note,
               'commentaire': evaluation.toJson()['commentaire'],
-              'date_evaluation': evaluation.dateEvaluation.toUtc().toIso8601String(),
+              'date_evaluation': evaluation.dateEvaluation
+                  .toUtc()
+                  .toIso8601String(),
             })
             .eq('id_evaluation', _existingEvalId!)
             .eq('client_id', userId);
@@ -562,9 +570,7 @@ class _EvaluationPageState extends State<EvaluationPage> {
   @override
   Widget build(BuildContext context) {
     final title = _isFormMode
-        ? (_existingEvalId != null
-            ? 'Modifier mon avis'
-            : 'Évaluer le service')
+        ? (_existingEvalId != null ? 'Modifier mon avis' : 'Évaluer le service')
         : 'Mes évaluations';
 
     return Scaffold(
@@ -653,8 +659,7 @@ class _EvaluationPageState extends State<EvaluationPage> {
                 _EvalStateView(
                   icon: Icons.star_outline_rounded,
                   title: 'Aucune évaluation pour le moment',
-                  subtitle:
-                      'Une fois qu\'une intervention est clôturée, vous pourrez noter l\'artisan ici.',
+                  subtitle: 'Une fois qu\'une intervention est clôturée, vous pourrez noter l\'artisan ici.',
                 ),
               ],
             )
@@ -717,7 +722,6 @@ class _EvaluationPageState extends State<EvaluationPage> {
   }
 
   Widget _buildSummaryCard() {
-    final hasPhoto = _resolvedPhoto != null && _resolvedPhoto!.isNotEmpty;
     final subtitleParts = [
       if (_resolvedMetier != null && _resolvedMetier!.isNotEmpty)
         _resolvedMetier!,
@@ -736,21 +740,7 @@ class _EvaluationPageState extends State<EvaluationPage> {
               Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  CircleAvatar(
-                    radius: 30,
-                    backgroundColor: AppTheme.lightOrangeSurface,
-                    foregroundImage:
-                        hasPhoto ? NetworkImage(_resolvedPhoto!) : null,
-                    onForegroundImageError: hasPhoto ? (_, _) {} : null,
-                    child: Text(
-                      _displayArtisan[0].toUpperCase(),
-                      style: const TextStyle(
-                        color: AppTheme.primaryOrange,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 22,
-                      ),
-                    ),
-                  ),
+                  ProfileAvatar(url: _resolvedPhoto, radius: 30),
                   Positioned(
                     right: -2,
                     bottom: -2,
@@ -1139,8 +1129,6 @@ class _PendingEvalCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hasPhoto =
-        item.photoArtisan != null && item.photoArtisan!.isNotEmpty;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -1153,20 +1141,7 @@ class _PendingEvalCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              CircleAvatar(
-                radius: 22,
-                backgroundColor: AppTheme.lightOrangeSurface,
-                foregroundImage:
-                    hasPhoto ? NetworkImage(item.photoArtisan!) : null,
-                onForegroundImageError: hasPhoto ? (_, _) {} : null,
-                child: Text(
-                  item.nomArtisan[0].toUpperCase(),
-                  style: const TextStyle(
-                    color: AppTheme.primaryOrange,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
+              ProfileAvatar(url: item.photoArtisan, radius: 22),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -1229,8 +1204,6 @@ class _PublishedEvalCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ev = item.evaluation!;
-    final hasPhoto =
-        item.photoArtisan != null && item.photoArtisan!.isNotEmpty;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -1244,20 +1217,7 @@ class _PublishedEvalCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              CircleAvatar(
-                radius: 20,
-                backgroundColor: AppTheme.lightOrangeSurface,
-                foregroundImage:
-                    hasPhoto ? NetworkImage(item.photoArtisan!) : null,
-                onForegroundImageError: hasPhoto ? (_, _) {} : null,
-                child: Text(
-                  item.nomArtisan[0].toUpperCase(),
-                  style: const TextStyle(
-                    color: AppTheme.primaryOrange,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
+              ProfileAvatar(url: item.photoArtisan, radius: 20),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
@@ -1283,10 +1243,7 @@ class _PublishedEvalCard extends StatelessWidget {
                   ],
                 ),
               ),
-              TextButton(
-                onPressed: onEdit,
-                child: const Text('Modifier'),
-              ),
+              TextButton(onPressed: onEdit, child: const Text('Modifier')),
             ],
           ),
           const SizedBox(height: 10),

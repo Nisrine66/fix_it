@@ -18,10 +18,7 @@ import 'package:fix_it/services/auth_service.dart';
 import 'package:fix_it/shared/widgets/fix_it_logo.dart';
 
 class _FakeAuthService extends AuthService {
-  _FakeAuthService({
-    this.signInError,
-    this.signUpError,
-  });
+  _FakeAuthService({this.signInError, this.signUpError});
 
   final Object? signInError;
   final Object? signUpError;
@@ -65,6 +62,8 @@ class _FakeAuthService extends AuthService {
     required String sexe,
     List<String> selectedProfessions = const [],
     String? customProfession,
+    Uint8List? profileImageBytes,
+    String profileImageExtension = 'jpg',
   }) async {
     lastSignUpPayload = <String, dynamic>{
       'email': email.trim(),
@@ -102,6 +101,21 @@ class _FakeAuthService extends AuthService {
   Future<void> sendPasswordResetEmail(String email) async {}
 }
 
+Future<XFile?> _testProfileImagePicker() async => XFile.fromData(
+  Uint8List.fromList(
+    base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+    ),
+  ),
+  name: 'profile.png',
+);
+
+Future<void> _addRequiredProfilePhoto(WidgetTester tester) async {
+  await tester.ensureVisible(find.text('Ajouter une photo de profil'));
+  await tester.tap(find.text('Ajouter une photo de profil'));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   group('FormValidators', () {
     test('validates required, email, password, names, phone, cin and city', () {
@@ -121,8 +135,10 @@ void main() {
         FormValidators.password('abcdefgh'),
         'Le mot de passe doit contenir au moins une lettre et un chiffre.',
       );
-      expect(FormValidators.password('12345678'),
-          'Le mot de passe doit contenir au moins une lettre et un chiffre.');
+      expect(
+        FormValidators.password('12345678'),
+        'Le mot de passe doit contenir au moins une lettre et un chiffre.',
+      );
       expect(FormValidators.password('Secret123'), isNull);
 
       expect(
@@ -217,16 +233,19 @@ void main() {
         // Erreur d'authentification Supabase affichée proprement.
         await tester.tap(find.text('Se connecter'));
         await tester.pumpAndSettle();
-        expect(
-          find.text('Email ou mot de passe incorrect.'),
-          findsOneWidget,
-        );
+        expect(find.text('Email ou mot de passe incorrect.'), findsOneWidget);
 
-        // Connexion réussie avec récupération du profil.
+        // Connexion réussie avec redirection selon le rôle (artisan).
         final successAuth = _FakeAuthService();
         await tester.pumpWidget(
           MaterialApp(
             theme: AppTheme.lightTheme,
+            routes: {
+              AppRoutes.artisanHome: (_) =>
+                  const Scaffold(body: Text('Espace Artisan Test')),
+              AppRoutes.clientHome: (_) =>
+                  const Scaffold(body: Text('Espace Client Test')),
+            },
             home: LoginScreen(
               key: const ValueKey<String>('login_success'),
               authService: successAuth,
@@ -246,8 +265,11 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(successAuth.lastSignInEmail, 'youssef@fixit.ma');
+        expect(find.text('Espace Artisan Test'), findsOneWidget);
         expect(
-          find.text('Connexion réussie. Bienvenue Youssef El Amrani (artisan).'),
+          find.text(
+            'Connexion réussie. Bienvenue Youssef El Amrani (artisan).',
+          ),
           findsOneWidget,
         );
       },
@@ -262,9 +284,14 @@ void main() {
           MaterialApp(
             theme: AppTheme.lightTheme,
             onGenerateRoute: AppRoutes.onGenerateRoute,
-            home: SignUpScreen(authService: fakeAuth),
+            home: SignUpScreen(
+              authService: fakeAuth,
+              imagePickerOverride: _testProfileImagePicker,
+            ),
           ),
         );
+
+        await _addRequiredProfilePhoto(tester);
 
         // Bascule Particulier / Artisan.
         await tester.tap(find.text('Particulier'));
@@ -390,10 +417,14 @@ void main() {
             key: const ValueKey<String>('app_signup_error'),
             theme: AppTheme.lightTheme,
             onGenerateRoute: AppRoutes.onGenerateRoute,
-            home: SignUpScreen(authService: errorSignUpAuth),
+            home: SignUpScreen(
+              authService: errorSignUpAuth,
+              imagePickerOverride: _testProfileImagePicker,
+            ),
           ),
         );
 
+        await _addRequiredProfilePhoto(tester);
         await tester.tap(find.text('Particulier'));
         await tester.pumpAndSettle();
         await tester.ensureVisible(find.text('Femme'));
@@ -445,10 +476,14 @@ void main() {
             key: const ValueKey<String>('app_signup_direct'),
             theme: AppTheme.lightTheme,
             onGenerateRoute: AppRoutes.onGenerateRoute,
-            home: SignUpScreen(authService: directSignUpAuth),
+            home: SignUpScreen(
+              authService: directSignUpAuth,
+              imagePickerOverride: _testProfileImagePicker,
+            ),
           ),
         );
 
+        await _addRequiredProfilePhoto(tester);
         await tester.tap(find.text('Particulier'));
         await tester.pumpAndSettle();
         await tester.ensureVisible(find.text('Femme'));
@@ -546,18 +581,14 @@ void main() {
         await tester.tap(find.text('Changer'));
         await tester.pumpAndSettle();
         final afterCancel = tester.widget<Image>(
-          find.byWidgetPredicate(
-            (w) => w is Image && w.image is MemoryImage,
-          ),
+          find.byWidgetPredicate((w) => w is Image && w.image is MemoryImage),
         );
         expect((afterCancel.image as MemoryImage).bytes, firstPng);
 
         await tester.tap(find.text('Changer'));
         await tester.pumpAndSettle();
         final afterReplace = tester.widget<Image>(
-          find.byWidgetPredicate(
-            (w) => w is Image && w.image is MemoryImage,
-          ),
+          find.byWidgetPredicate((w) => w is Image && w.image is MemoryImage),
         );
         expect((afterReplace.image as MemoryImage).bytes, secondPng);
 

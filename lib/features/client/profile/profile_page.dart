@@ -9,6 +9,8 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/form_validators.dart';
 import '../../../services/storage_service.dart';
 import '../../../services/supabase_service.dart';
+import '../../../shared/widgets/fix_it_logo.dart';
+import '../../../shared/widgets/user_avatar.dart';
 import '../devis/devis_page.dart';
 import '../evaluations/evaluation_page.dart';
 import '../messages/messages_page.dart';
@@ -512,17 +514,6 @@ class _ProfilePageState extends State<ProfilePage> {
       );
   }
 
-  String get _initials {
-    final parts = _displayName
-        .trim()
-        .split(RegExp(r'\s+'))
-        .where((p) => p.isNotEmpty)
-        .toList();
-    if (parts.isEmpty) return '?';
-    if (parts.length == 1) return parts.first[0].toUpperCase();
-    return (parts.first[0] + parts[1][0]).toUpperCase();
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -533,13 +524,25 @@ class _ProfilePageState extends State<ProfilePage> {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: true,
-        title: const Text(
-          'Mon Profil',
-          style: TextStyle(
-            color: AppTheme.navyBlue,
-            fontWeight: FontWeight.w800,
-            fontSize: 18,
-          ),
+        title: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FixItLogo(
+              widthFactor: 0.12,
+              minWidth: 28,
+              maxWidth: 40,
+              maxHeight: 28,
+            ),
+            SizedBox(width: 8),
+            Text(
+              'Mon Profil',
+              style: TextStyle(
+                color: AppTheme.navyBlue,
+                fontWeight: FontWeight.w800,
+                fontSize: 18,
+              ),
+            ),
+          ],
         ),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(1),
@@ -621,26 +624,14 @@ class _ProfilePageState extends State<ProfilePage> {
       );
 
   Widget _buildHeaderCard() {
-    final hasPhoto = _photoUrl != null && _photoUrl!.isNotEmpty;
-
     return _card(
       child: Column(
         children: [
           Stack(
             children: [
-              CircleAvatar(
+              ProfileAvatar(
+                url: _photoUrl,
                 radius: 48,
-                backgroundColor: AppTheme.lightOrangeSurface,
-                foregroundImage: hasPhoto ? NetworkImage(_photoUrl!) : null,
-                onForegroundImageError: hasPhoto ? (_, _) {} : null,
-                child: Text(
-                  _initials,
-                  style: const TextStyle(
-                    color: AppTheme.primaryOrange,
-                    fontSize: 30,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
               ),
               if (_uploading)
                 Positioned.fill(

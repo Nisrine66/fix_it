@@ -38,7 +38,7 @@ class _CalendrierPageState extends State<CalendrierPage> {
     final metiers = (await fetchMyMetiers()).join(', ');
     final map = <DateTime, List<Map<String, dynamic>>>{};
     for (final r in rows) {
-      final d = parseDate(r['date_demande']);
+      final d = parseDate(r['date_intervention'] ?? r['date_demande']);
       if (d == null) continue;
       map.putIfAbsent(_day(d), () => []).add(<String, dynamic>{
         ...r,
@@ -62,10 +62,27 @@ class _CalendrierPageState extends State<CalendrierPage> {
         isEmpty: (_) => false, // on affiche toujours le calendrier
         builder: (context, agenda, _) {
           final todays = agenda[_selected] ?? [];
+          final today = _day(DateTime.now());
+          final upcoming = <MapEntry<DateTime, Map<String, dynamic>>>[];
+          for (final entry in agenda.entries) {
+            if (!entry.key.isBefore(today)) {
+              for (final r in entry.value) {
+                if (r['statut'] == 'en_cours') {
+                  upcoming.add(MapEntry(entry.key, r));
+                }
+              }
+            }
+          }
+          upcoming.sort((a, b) => a.key.compareTo(b.key));
+
           return ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.all(16),
             children: [
+              if (upcoming.isNotEmpty) ...[
+                _buildRemindersBanner(upcoming, today),
+                const SizedBox(height: 14),
+              ],
               _buildCalendar(agenda),
               const SizedBox(height: 16),
               Text(
@@ -90,6 +107,106 @@ class _CalendrierPageState extends State<CalendrierPage> {
             ],
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildRemindersBanner(
+    List<MapEntry<DateTime, Map<String, dynamic>>> upcoming,
+    DateTime today,
+  ) {
+    final preview = upcoming.take(3).toList();
+    return Card(
+      elevation: 0,
+      color: kOrange.withValues(alpha: 0.08),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: kOrange.withValues(alpha: 0.3)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.notifications_active_rounded,
+                    color: kOrange, size: 20),
+                const SizedBox(width: 8),
+                Text(
+                  'Rappels : ${upcoming.length} intervention(s) à venir',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14.5,
+                    color: Colors.black87,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            for (final item in preview) ...[
+              Builder(
+                builder: (context) {
+                  final diff = item.key.difference(today).inDays;
+                  final when = diff == 0
+                      ? "Aujourd'hui"
+                      : (diff == 1 ? 'Demain' : 'Dans $diff jours');
+                  final client = item.value['_client'] as Map<String, dynamic>?;
+                  final clientNom = userName(client);
+                  final service = (item.value['_service'] ?? '').toString();
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: InkWell(
+                      onTap: () => setState(() {
+                        _selected = item.key;
+                        _month = DateTime(item.key.year, item.key.month);
+                      }),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: kOrange,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              when,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              service.isNotEmpty
+                                  ? '$clientNom • $service'
+                                  : clientNom,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            '${item.key.day.toString().padLeft(2, '0')}/${item.key.month.toString().padLeft(2, '0')}',
+                            style: const TextStyle(
+                                fontSize: 12, color: Colors.black54),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

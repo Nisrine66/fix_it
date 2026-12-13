@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+
+import 'package:fix_it/shared/widgets/user_avatar.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/routes/app_routes.dart';
@@ -53,25 +55,12 @@ class _Avatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hasPhoto = photo != null && photo!.isNotEmpty;
-    final initial = nom.trim().isNotEmpty ? nom.trim()[0].toUpperCase() : '?';
-
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        CircleAvatar(
+        ProfileAvatar(
+          url: photo,
           radius: radius,
-          backgroundColor: AppTheme.lightOrangeSurface,
-          foregroundImage: hasPhoto ? NetworkImage(photo!) : null,
-          onForegroundImageError: hasPhoto ? (_, _) {} : null,
-          child: Text(
-            initial,
-            style: TextStyle(
-              color: AppTheme.primaryOrange,
-              fontWeight: FontWeight.w800,
-              fontSize: radius * 0.72,
-            ),
-          ),
         ),
         if (online)
           Positioned(

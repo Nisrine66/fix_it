@@ -75,7 +75,13 @@ class _LoginScreenState extends State<LoginScreen> {
 
       final fullName =
           '${result.utilisateur.prenom} ${result.utilisateur.nom}'.trim();
-      ScaffoldMessenger.of(context)
+      final targetRoute = AppRoutes.homeRouteForRole(result.utilisateur.role);
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.of(context).pushNamedAndRemoveUntil(
+        targetRoute,
+        (_) => false,
+      );
+      messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(

@@ -9,6 +9,8 @@ import '../../../core/routes/app_routes.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/form_validators.dart';
 import '../../../services/auth_service.dart';
+import '../../../services/metier_service.dart';
+import '../../../services/supabase_service.dart';
 import '../../../shared/components/selection_option_button.dart';
 import '../../../shared/widgets/auth_text_field.dart';
 import '../../../shared/widgets/fix_it_logo.dart';
@@ -65,6 +67,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
   final Set<String> _selectedProfessions = <String>{};
   String? _selectedGender;
   Uint8List? _profileImageBytes;
+  String _profileImageExtension = 'jpg';
+  List<String> _availableProfessions = AppConstants.professions;
   bool _hasSubmittedOnce = false;
   bool _isSubmitting = false;
   String? _authErrorMessage;
@@ -73,6 +77,29 @@ class _SignUpScreenState extends State<SignUpScreen> {
   bool get _isOtherSelected =>
       _isArtisan &&
       _selectedProfessions.contains(AppConstants.otherProfession);
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProfessions();
+  }
+
+  Future<void> _loadProfessions() async {
+    if (!SupabaseService.isInitialized) return;
+    try {
+      final metiers = await MetierService().fetchAll();
+      if (!mounted || metiers.isEmpty) return;
+      final names = metiers
+          .map((m) => m.nomMetier.trim())
+          .where((n) => n.isNotEmpty && n != AppConstants.otherProfession)
+          .toList();
+      setState(() {
+        _availableProfessions = [...names, AppConstants.otherProfession];
+      });
+    } catch (_) {
+      // Conserve la liste par défaut si le chargement échoue.
+    }
+  }
 
   @override
   void dispose() {
@@ -122,8 +149,15 @@ class _SignUpScreenState extends State<SignUpScreen> {
       final bytes = await picked.readAsBytes();
       if (!mounted || bytes.isEmpty) return;
 
+      final dotIndex = picked.name.lastIndexOf('.');
+      final ext = dotIndex == -1
+          ? 'jpg'
+          : picked.name.substring(dotIndex + 1).toLowerCase();
+
       setState(() {
         _profileImageBytes = bytes;
+        _profileImageExtension = ext.isEmpty ? 'jpg' : ext;
+        _authErrorMessage = null;
       });
     } catch (_) {
       if (!mounted) return;
@@ -187,12 +221,15 @@ class _SignUpScreenState extends State<SignUpScreen> {
     });
 
     final formValid = _formKey.currentState?.validate() ?? false;
+    final photoValid =
+        _profileImageBytes != null && _profileImageBytes!.isNotEmpty;
     final professionValid = !_isArtisan || _selectedProfessions.isNotEmpty;
     final customProfessionValid =
         !_isOtherSelected || _customProfessionController.text.trim().isNotEmpty;
     final genderValid = _selectedGender != null;
 
     if (!formValid ||
+        !photoValid ||
         !professionValid ||
         !customProfessionValid ||
         !genderValid) {
@@ -222,6 +259,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
         selectedProfessions: standardProfessions,
         customProfession:
             _isOtherSelected ? _customProfessionController.text.trim() : null,
+        profileImageBytes: _profileImageBytes,
+        profileImageExtension: _profileImageExtension,
       );
     } on AppAuthException catch (error) {
       if (!mounted) return;
@@ -495,7 +534,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 Wrap(
                   spacing: 10,
                   runSpacing: 10,
-                  children: AppConstants.professions.map((profession) {
+                  children: _availableProfessions.map((profession) {
                     final isSelected =
                         _selectedProfessions.contains(profession);
                     return SelectionOptionButton(
@@ -595,8 +634,14 @@ class _SignUpScreenState extends State<SignUpScreen> {
                     ),
                     const SizedBox(height: 22),
 
-                    // D. Photo de profil (locale uniquement)
+                    // D. Photo de profil (obligatoire)
                     _buildProfileImagePicker(),
+                    if (_hasSubmittedOnce && _profileImageBytes == null)
+                      Center(
+                        child: _buildInlineError(
+                          'Veuillez ajouter une photo de profil.',
+                        ),
+                      ),
                     const SizedBox(height: 24),
 
                     // A. Type de compte

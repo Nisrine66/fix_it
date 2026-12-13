@@ -49,6 +49,7 @@ class DemandeService {
   Future<Demande> creerDemande({
     required String artisanId,
     required String description,
+    required DateTime dateIntervention,
   }) {
     return _appeler(() async {
       final texte = description.trim();
@@ -58,6 +59,18 @@ class DemandeService {
       if (texte.isEmpty) {
         throw Exception('Décrivez votre demande.');
       }
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final chosenDay = DateTime(
+        dateIntervention.year,
+        dateIntervention.month,
+        dateIntervention.day,
+      );
+      if (chosenDay.isBefore(today)) {
+        throw Exception("La date d'intervention ne peut pas être passée.");
+      }
+      final dateIso =
+          '${chosenDay.year.toString().padLeft(4, '0')}-${chosenDay.month.toString().padLeft(2, '0')}-${chosenDay.day.toString().padLeft(2, '0')}';
 
       final clientId = await _idClientConnecte();
       await _verifierArtisan(artisanId);
@@ -68,9 +81,10 @@ class DemandeService {
             'statut': Demande.enAttente,
             'artisan_id': artisanId,
             'client_id': clientId,
+            'date_intervention': dateIso,
           })
           .select(
-            'id_demande, date_demande, statut, description, artisan_id, client_id',
+            'id_demande, date_demande, date_intervention, statut, description, artisan_id, client_id',
           )
           .single();
       final demande = Demande.fromMap(Map<String, dynamic>.from(inseree));

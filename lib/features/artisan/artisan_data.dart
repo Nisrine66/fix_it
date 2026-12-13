@@ -14,8 +14,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/routes/app_routes.dart';
 import '../../models/notification.dart';
 import '../../services/notification_service.dart';
+import '../../shared/widgets/fix_it_logo.dart';
+import '../../shared/widgets/user_avatar.dart';
 
 // ─────────────────────────── Style de l'Espace Artisan ───────────────────────
 // Le thème global est bleu (AppTheme) ; la maquette artisan demande orange/rouge.
@@ -198,12 +201,10 @@ void showSnack(BuildContext context, String msg) =>
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(msg)));
 
-/// Redirection après déconnexion.
-/// AppRoutes et app.dart sont encore vides : on revient à la racine de la
-/// navigation. À remplacer par la route de connexion (ex.
-/// pushNamedAndRemoveUntil) quand l'authentification sera branchée.
+/// Redirection après déconnexion vers l'écran de connexion principal.
 void goToLogin(BuildContext context) {
-  Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
+  Navigator.of(context, rootNavigator: true)
+      .pushNamedAndRemoveUntil(AppRoutes.login, (_) => false);
 }
 
 // ─────────────────────────── Avatar ──────────────────────────────────────────
@@ -214,18 +215,11 @@ class UserAvatar extends StatelessWidget {
   final double radius;
   @override
   Widget build(BuildContext context) {
-    final has = url != null && url!.isNotEmpty;
-    return CircleAvatar(
+    return ProfileAvatar(
+      url: url,
       radius: radius,
       backgroundColor: kOrange.withValues(alpha: 0.15),
-      backgroundImage: has ? NetworkImage(url!) : null,
-      child: has
-          ? null
-          : Text(name.isEmpty ? '?' : name[0].toUpperCase(),
-              style: TextStyle(
-                  color: kOrange,
-                  fontWeight: FontWeight.bold,
-                  fontSize: radius * 0.8)),
+      iconColor: kOrange,
     );
   }
 }
@@ -320,9 +314,28 @@ class AsyncViewState<T> extends State<AsyncView<T>> {
 
 // ─────────────────────────── AppBar + cloche de notifications ────────────────
 AppBar artisanAppBar(String title) => AppBar(
-      title: Text(title,
-          style: const TextStyle(
-              color: Colors.black87, fontWeight: FontWeight.bold)),
+      title: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const FixItLogo(
+            widthFactor: 0.14,
+            minWidth: 32,
+            maxWidth: 44,
+            maxHeight: 32,
+          ),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Text(
+              title,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.black87,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
       backgroundColor: Colors.white,
       elevation: 0.5,
       centerTitle: false,
@@ -395,9 +408,33 @@ class _NotificationsSheet extends StatefulWidget {
 }
 
 class _NotificationsSheetState extends State<_NotificationsSheet> {
-  late Future<List<AppNotification>> _future = widget.service.fetchAll();
+  List<AppNotification> _notifications = const [];
+  bool _isLoading = true;
+  String? _error;
 
-  void _reload() => setState(() => _future = widget.service.fetchAll());
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    try {
+      final list = await widget.service.fetchAll();
+      if (!mounted) return;
+      setState(() {
+        _notifications = list;
+        _isLoading = false;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _isLoading = false;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -413,8 +450,14 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
                         TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
             TextButton(
               onPressed: () async {
-                await widget.service.markAllAsRead();
-                _reload();
+                try {
+                  await widget.service.markAllAsRead();
+                  await _reload();
+                } catch (e) {
+                  if (context.mounted) {
+                    showSnack(context, 'Action impossible : $e');
+                  }
+                }
               },
               child: const Text('Tout marquer comme lu',
                   style: TextStyle(color: kOrange)),
@@ -422,58 +465,53 @@ class _NotificationsSheetState extends State<_NotificationsSheet> {
           ]),
         ),
         Expanded(
-          child: FutureBuilder<List<AppNotification>>(
-            future: _future,
-            builder: (context, snap) {
-              if (snap.connectionState != ConnectionState.done) {
-                return const Center(
-                    child: CircularProgressIndicator(color: kOrange));
-              }
-              if (snap.hasError) {
-                return Center(child: Text('Erreur : ${snap.error}'));
-              }
-              final list = snap.data ?? [];
-              if (list.isEmpty) {
-                return const Center(child: Text('Aucune notification'));
-              }
-              return ListView.separated(
-                itemCount: list.length,
-                separatorBuilder: (_, _) => const Divider(height: 1),
-                itemBuilder: (_, i) {
-                  final n = list[i];
-                  return ListTile(
-                    leading: Icon(Icons.circle,
-                        size: 10,
-                        color: n.lu ? Colors.transparent : kOrange),
-                    title: Text(n.contenu,
-                        style: TextStyle(
-                            fontWeight:
-                                n.lu ? FontWeight.normal : FontWeight.bold)),
-                    subtitle: Text(fmtDate(n.dateEnvoi.toIso8601String())),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete_outline),
-                      onPressed: () async {
-                        try {
-                          await widget.service.delete(n.id);
-                          _reload();
-                        } catch (e) {
-                          if (context.mounted) {
-                            showSnack(context, 'Suppression impossible : $e');
-                          }
-                        }
-                      },
-                    ),
-                    onTap: () async {
-                      if (!n.lu) {
-                        await widget.service.markAsRead(n.id);
-                        _reload();
-                      }
-                    },
-                  );
-                },
-              );
-            },
-          ),
+          child: _isLoading
+              ? const Center(child: CircularProgressIndicator(color: kOrange))
+              : _error != null
+                  ? Center(child: Text('Erreur : $_error'))
+                  : _notifications.isEmpty
+                      ? const Center(child: Text('Aucune notification'))
+                      : ListView.separated(
+                          itemCount: _notifications.length,
+                          separatorBuilder: (_, _) => const Divider(height: 1),
+                          itemBuilder: (_, i) {
+                            final n = _notifications[i];
+                            return ListTile(
+                              leading: Icon(Icons.circle,
+                                  size: 10,
+                                  color: n.lu ? Colors.transparent : kOrange),
+                              title: Text(n.contenu,
+                                  style: TextStyle(
+                                      fontWeight: n.lu
+                                          ? FontWeight.normal
+                                          : FontWeight.bold)),
+                              subtitle:
+                                  Text(fmtDate(n.dateEnvoi.toIso8601String())),
+                              trailing: IconButton(
+                                icon: const Icon(Icons.delete_outline),
+                                onPressed: () async {
+                                  try {
+                                    await widget.service.delete(n.id);
+                                    await _reload();
+                                  } catch (e) {
+                                    if (context.mounted) {
+                                      showSnack(context,
+                                          'Suppression impossible : $e');
+                                    }
+                                  }
+                                },
+                              ),
+                              onTap: () async {
+                                if (!n.lu) {
+                                  try {
+                                    await widget.service.markAsRead(n.id);
+                                    await _reload();
+                                  } catch (_) {}
+                                }
+                              },
+                            );
+                          },
+                        ),
         ),
       ]),
     );

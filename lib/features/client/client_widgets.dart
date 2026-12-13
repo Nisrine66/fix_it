@@ -1,5 +1,8 @@
 ﻿import 'package:material_ui/material_ui.dart';
 
+import 'package:fix_it/shared/widgets/fix_it_logo.dart';
+import 'package:fix_it/shared/widgets/user_avatar.dart';
+
 /// Couleurs et composants visuels alignés sur les maquettes Fix it (docs/ui).
 class FixitColors {
   const FixitColors._();
@@ -39,13 +42,26 @@ class FixitHeader extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            titre,
-            style: const TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.w800,
-              color: FixitColors.navy,
-            ),
+          Row(
+            children: [
+              const FixItLogo(
+                widthFactor: 0.14,
+                minWidth: 32,
+                maxWidth: 44,
+                maxHeight: 32,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  titre,
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w800,
+                    color: FixitColors.navy,
+                  ),
+                ),
+              ),
+            ],
           ),
           if (sousTitre != null) ...[
             const SizedBox(height: 12),
@@ -67,12 +83,27 @@ class FixitHeader extends StatelessWidget {
 /// AppBar légère pour les écrans secondaires (ex. détails d'un artisan).
 AppBar fixitAppBar(String titre, {List<Widget>? actions}) {
   return AppBar(
-    title: Text(
-      titre,
-      style: const TextStyle(
-        fontWeight: FontWeight.w800,
-        color: FixitColors.navy,
-      ),
+    title: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const FixItLogo(
+          widthFactor: 0.14,
+          minWidth: 32,
+          maxWidth: 44,
+          maxHeight: 32,
+        ),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Text(
+            titre,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontWeight: FontWeight.w800,
+              color: FixitColors.navy,
+            ),
+          ),
+        ),
+      ],
     ),
     backgroundColor: FixitColors.fond,
     foregroundColor: FixitColors.navy,
@@ -287,23 +318,11 @@ class AvatarArtisan extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final initiale = nom.isEmpty ? '?' : nom.characters.first.toUpperCase();
-    final url = photoUrl;
-    final aPhoto = url != null && url.isNotEmpty;
-
-    return CircleAvatar(
+    return ProfileAvatar(
+      url: photoUrl,
       radius: rayon,
       backgroundColor: const Color(0xFFEDEDED),
-      foregroundImage: aPhoto ? NetworkImage(url) : null,
-      onForegroundImageError: aPhoto ? (_, _) {} : null,
-      child: Text(
-        initiale,
-        style: TextStyle(
-          color: FixitColors.gris,
-          fontSize: rayon * 0.72,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
+      iconColor: FixitColors.gris,
     );
   }
 }
@@ -341,20 +360,20 @@ class StatutBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     late final Color couleur;
-    late final String suffixe;
+    late final IconData? icone;
     switch (statut) {
       case 'en_cours':
         couleur = FixitColors.vert;
-        suffixe = ' ✅';
+        icone = Icons.check_circle_rounded;
       case 'refusee':
         couleur = FixitColors.rouge;
-        suffixe = ' ❌';
+        icone = Icons.cancel_rounded;
       case 'cloture':
         couleur = FixitColors.gris;
-        suffixe = '';
+        icone = null;
       default:
         couleur = FixitColors.jaune;
-        suffixe = ' ⏳';
+        icone = Icons.hourglass_empty_rounded;
     }
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -363,13 +382,22 @@ class StatutBadge extends StatelessWidget {
         border: Border.all(color: couleur.withValues(alpha: 0.45)),
         borderRadius: BorderRadius.circular(20),
       ),
-      child: Text(
-        '$libelle$suffixe',
-        style: TextStyle(
-          color: couleur,
-          fontWeight: FontWeight.w700,
-          fontSize: 12,
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            libelle,
+            style: TextStyle(
+              color: couleur,
+              fontWeight: FontWeight.w700,
+              fontSize: 12,
+            ),
+          ),
+          if (icone != null) ...[
+            const SizedBox(width: 4),
+            Icon(icone, size: 14, color: couleur),
+          ],
+        ],
       ),
     );
   }

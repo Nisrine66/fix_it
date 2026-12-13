@@ -270,6 +270,7 @@ class _FormulaireDemande extends StatefulWidget {
 class _FormulaireDemandeState extends State<_FormulaireDemande> {
   final _controller = TextEditingController();
   final _service = DemandeService();
+  DateTime? _dateIntervention;
   bool _envoi = false;
   String? _erreur;
 
@@ -279,7 +280,29 @@ class _FormulaireDemandeState extends State<_FormulaireDemande> {
     super.dispose();
   }
 
+  Future<void> _choisirDate() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _dateIntervention ?? today,
+      firstDate: today,
+      lastDate: DateTime(now.year + 2, 12, 31),
+      helpText: "Date d'intervention souhaitée",
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _dateIntervention = picked;
+        _erreur = null;
+      });
+    }
+  }
+
   Future<void> _envoyer() async {
+    if (_dateIntervention == null) {
+      setState(() => _erreur = "Veuillez choisir une date d'intervention.");
+      return;
+    }
     if (_controller.text.trim().isEmpty) {
       setState(() => _erreur = 'Décrivez votre besoin avant d\u2019envoyer.');
       return;
@@ -292,6 +315,7 @@ class _FormulaireDemandeState extends State<_FormulaireDemande> {
       await _service.creerDemande(
         artisanId: widget.artisan.id,
         description: _controller.text,
+        dateIntervention: _dateIntervention!,
       );
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
@@ -331,6 +355,52 @@ class _FormulaireDemandeState extends State<_FormulaireDemande> {
               style: TextStyle(color: FixitColors.jaune, fontSize: 12.5),
             ),
           ],
+          const SizedBox(height: 12),
+          InkWell(
+            onTap: _envoi ? null : _choisirDate,
+            borderRadius: BorderRadius.circular(14),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: FixitColors.fond,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: _dateIntervention == null && _erreur != null
+                      ? FixitColors.rouge
+                      : FixitColors.bordure,
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.calendar_today_rounded,
+                    size: 18,
+                    color: FixitColors.orange,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      _dateIntervention == null
+                          ? "Choisir la date d'intervention *"
+                          : "Intervention le ${formatDate(_dateIntervention!)}",
+                      style: TextStyle(
+                        color: _dateIntervention == null
+                            ? FixitColors.gris
+                            : FixitColors.navy,
+                        fontWeight: _dateIntervention == null
+                            ? FontWeight.w500
+                            : FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    color: FixitColors.gris,
+                  ),
+                ],
+              ),
+            ),
+          ),
           const SizedBox(height: 12),
           TextField(
             controller: _controller,

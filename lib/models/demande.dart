@@ -6,6 +6,7 @@ class Demande {
   const Demande({
     required this.idDemande,
     required this.dateDemande,
+    this.dateIntervention,
     required this.statut,
     required this.description,
     required this.artisanId,
@@ -19,6 +20,7 @@ class Demande {
 
   final int idDemande;
   final DateTime dateDemande;
+  final DateTime? dateIntervention;
   final String statut;
   final String description;
   final String artisanId;
@@ -49,11 +51,15 @@ class Demande {
 
   factory Demande.fromMap(Map<String, dynamic> map) {
     final brut = map['date_demande'];
+    final brutIntervention = map['date_intervention'];
     return Demande(
       idDemande: _entier(map['id_demande']),
       dateDemande: brut == null
           ? DateTime.now()
           : DateTime.parse(brut.toString()).toLocal(),
+      dateIntervention: brutIntervention == null
+          ? null
+          : DateTime.tryParse(brutIntervention.toString())?.toLocal(),
       statut: (map['statut'] as String?) ?? enAttente,
       description: (map['description'] ?? '').toString(),
       artisanId: map['artisan_id'].toString(),

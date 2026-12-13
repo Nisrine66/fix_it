@@ -23,6 +23,7 @@ class ArtisanShell extends StatefulWidget {
 
 class _ArtisanShellState extends State<ArtisanShell> {
   late int _index = widget.initialIndex;
+  int _calendarRefreshToken = 0;
   late final List<bool> _visited =
       List.generate(_tabs.length, (i) => i == widget.initialIndex);
 
@@ -38,7 +39,7 @@ class _ArtisanShellState extends State<ArtisanShell> {
   Widget _page(int i) => switch (i) {
         0 => const DemandesPage(),
         1 => const ReviewsPage(),
-        2 => const CalendrierPage(),
+        2 => CalendrierPage(key: ValueKey(_calendarRefreshToken)),
         3 => const DevisPage(),
         4 => const MessagesPage(),
         _ => const ProfilePage(),
@@ -66,6 +67,7 @@ class _ArtisanShellState extends State<ArtisanShell> {
         onTap: (i) => setState(() {
           _index = i;
           _visited[i] = true;
+          if (i == 2) _calendarRefreshToken++;
         }),
         items: [
           for (final t in _tabs)

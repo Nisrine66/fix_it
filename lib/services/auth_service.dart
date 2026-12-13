@@ -1,7 +1,11 @@
+import 'dart:typed_data';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/errors/auth_error_mapper.dart';
 import '../models/utilisateur.dart';
+import 'metier_service.dart';
+import 'storage_service.dart';
 import 'supabase_service.dart';
 
 /// Résultat d'une inscription via Supabase.
@@ -46,6 +50,8 @@ class AuthService {
     required String sexe,
     List<String> selectedProfessions = const [],
     String? customProfession,
+    Uint8List? profileImageBytes,
+    String profileImageExtension = 'jpg',
   }) async {
     try {
       final cleanEmail = email.trim();
@@ -102,6 +108,34 @@ class AuthService {
         );
       }
 
+      String? uploadedPhotoUrl;
+      if (profileImageBytes != null && profileImageBytes.isNotEmpty) {
+        try {
+          final storage = StorageService(client: _client);
+          uploadedPhotoUrl = await storage.uploadProfileImage(
+            userId: user.id,
+            fileBytes: profileImageBytes,
+            fileExtension: profileImageExtension,
+          );
+          await _client
+              .from('utilisateurs')
+              .update({'photo_profil': uploadedPhotoUrl}).eq('id', user.id);
+        } catch (e) {
+          throw AppAuthException(
+            "Impossible d'enregistrer la photo de profil : ${e.toString().replaceFirst('Exception: ', '')}",
+          );
+        }
+      }
+
+      if (role == 'artisan' && autreMetier != null && autreMetier.isNotEmpty) {
+        final metierService = MetierService(client: _client);
+        final metier = await metierService.createOrGet(autreMetier);
+        await metierService.linkToArtisan(
+          artisanId: user.id,
+          metierId: metier.idMetier,
+        );
+      }
+
       final profileData = await _client
           .from('utilisateurs')
           .select()
@@ -119,7 +153,7 @@ class AuthService {
               cin: cleanCin,
               telephone: cleanTelephone,
               sexe: sexe,
-              photoProfil: null,
+              photoProfil: uploadedPhotoUrl,
             );
 
       return AuthSignUpResult(
@@ -167,6 +201,23 @@ class AuthService {
     } catch (error) {
       throw AppAuthException(AuthErrorMapper.map(error));
     }
+  }
+
+  /// Récupère le profil de l'utilisateur actuellement connecté, ou `null`
+  /// si aucune session active n'est trouvée.
+  Future<Utilisateur?> getCurrentUtilisateur() async {
+    final user = _client.auth.currentUser;
+    if (user == null) return null;
+
+    final profileData = await _client
+        .from('utilisateurs')
+        .select()
+        .eq('id', user.id)
+        .maybeSingle();
+
+    if (profileData == null) return null;
+
+    return Utilisateur.fromJson(Map<String, dynamic>.from(profileData));
   }
 
   /// Envoie un email de réinitialisation de mot de passe via Supabase Auth.

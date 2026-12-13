@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../shared/widgets/user_avatar.dart';
+
 import '../../../core/routes/app_routes.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../models/devis.dart';
@@ -131,8 +133,9 @@ class _DevisPageState extends State<DevisPage> {
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(
               minimumSize: const Size(0, 42),
-              backgroundColor:
-                  accepter ? AppTheme.primaryOrange : AppTheme.errorColor,
+              backgroundColor: accepter
+                  ? AppTheme.primaryOrange
+                  : AppTheme.errorColor,
               foregroundColor: Colors.white,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
@@ -162,11 +165,7 @@ class _DevisPageState extends State<DevisPage> {
               item,
         ];
       });
-      _snack(
-        accepter
-            ? 'Devis accepté avec succès.'
-            : 'Devis refusé.',
-      );
+      _snack(accepter ? 'Devis accepté avec succès.' : 'Devis refusé.');
     } catch (e) {
       if (!mounted) return;
       _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
@@ -220,8 +219,9 @@ class _DevisPageState extends State<DevisPage> {
 
   String _fmtDate(DateTime d) => '${d.day} ${_mois[d.month - 1]} ${d.year}';
 
-  String _fmtMontant(double m) =>
-      m == m.roundToDouble() ? '${m.toInt()} MAD' : '${m.toStringAsFixed(2)} MAD';
+  String _fmtMontant(double m) => m == m.roundToDouble()
+      ? '${m.toInt()} MAD'
+      : '${m.toStringAsFixed(2)} MAD';
 
   @override
   Widget build(BuildContext context) {
@@ -345,10 +345,7 @@ class _DevisPageState extends State<DevisPage> {
               highlight: pendingCount > 0,
             ),
             _summaryDivider(),
-            _SummaryMetric(
-              label: 'Acceptés',
-              value: '$acceptedCount',
-            ),
+            _SummaryMetric(label: 'Acceptés', value: '$acceptedCount'),
             _summaryDivider(),
             Expanded(
               child: _SummaryMetric(
@@ -363,11 +360,11 @@ class _DevisPageState extends State<DevisPage> {
   }
 
   Widget _summaryDivider() => Container(
-        width: 1,
-        height: 28,
-        margin: const EdgeInsets.symmetric(horizontal: 12),
-        color: Colors.white24,
-      );
+    width: 1,
+    height: 28,
+    margin: const EdgeInsets.symmetric(horizontal: 12),
+    color: Colors.white24,
+  );
 
   Widget _buildFilters() {
     return Container(
@@ -419,9 +416,9 @@ class _DevisPageState extends State<DevisPage> {
   Widget _statusBadge(StatutDevis s) {
     final (Color bg, Color fg) = switch (s) {
       StatutDevis.enAttente => (
-          AppTheme.lightOrangeSurface,
-          AppTheme.primaryOrange,
-        ),
+        AppTheme.lightOrangeSurface,
+        AppTheme.primaryOrange,
+      ),
       StatutDevis.accepte => (_kSuccessSurface, _kSuccess),
       StatutDevis.refuse => (_kErrorSurface, AppTheme.errorColor),
     };
@@ -434,19 +431,13 @@ class _DevisPageState extends State<DevisPage> {
       ),
       child: Text(
         s.label,
-        style: TextStyle(
-          color: fg,
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-        ),
+        style: TextStyle(color: fg, fontSize: 12, fontWeight: FontWeight.w700),
       ),
     );
   }
 
   Widget _buildDevisCard(Devis d) {
     final nom = (d.nomArtisan ?? 'Artisan').trim();
-    final hasPhoto = d.photoArtisan != null && d.photoArtisan!.isNotEmpty;
-    final initiale = nom.isNotEmpty ? nom[0].toUpperCase() : '?';
     final isBusy = _updatingId == d.idDevis;
 
     return Container(
@@ -468,20 +459,7 @@ class _DevisPageState extends State<DevisPage> {
         children: [
           Row(
             children: [
-              CircleAvatar(
-                radius: 22,
-                backgroundColor: AppTheme.lightOrangeSurface,
-                foregroundImage: hasPhoto ? NetworkImage(d.photoArtisan!) : null,
-                onForegroundImageError: hasPhoto ? (_, _) {} : null,
-                child: Text(
-                  initiale,
-                  style: const TextStyle(
-                    color: AppTheme.primaryOrange,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 17,
-                  ),
-                ),
-              ),
+              ProfileAvatar(url: d.photoArtisan, radius: 22),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -801,11 +779,7 @@ class _DevisPageState extends State<DevisPage> {
             const SizedBox(height: 18),
             const Divider(color: AppTheme.lightGrayBorder),
             _detailRow('Date de création', _fmtDate(d.dateCreation)),
-            _detailRow(
-              'Montant total',
-              _fmtMontant(d.prix),
-              highlight: true,
-            ),
+            _detailRow('Montant total', _fmtMontant(d.prix), highlight: true),
             if (d.statut == StatutDevis.enAttente) ...[
               const SizedBox(height: 20),
               Row(
