@@ -2,7 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:fix_it/models/demande.dart';
 
-/// Création, lecture et annulation des demandes du client connecté.
+/// Création, lecture et mise à jour des demandes par leur propriétaire.
 class DemandeService {
   DemandeService({SupabaseClient? client}) : _clientForce = client;
 
@@ -33,7 +33,7 @@ class DemandeService {
       final rows = await _client
           .from('demandes')
           .select(
-            'id_demande, date_demande, statut, description, artisan_id, client_id',
+            'id_demande, date_demande, date_intervention, statut, description, artisan_id, client_id',
           )
           .eq('client_id', clientId)
           .order('date_demande', ascending: false);
@@ -41,6 +41,100 @@ class DemandeService {
         for (final row in rows)
           Demande.fromMap(Map<String, dynamic>.from(row as Map)),
       ];
+    });
+  }
+
+  /// Met à jour une demande encore en attente appartenant à l'artisan connecté.
+  ///
+  /// Le résultat n'est considéré comme enregistré que si Supabase retourne
+  /// effectivement la ligne mise à jour.
+  Future<Demande> changerStatutParArtisan({
+    required int idDemande,
+    required String statut,
+  }) async {
+    if (statut != Demande.enCours && statut != Demande.refusee) {
+      throw ArgumentError.value(
+        statut,
+        'statut',
+        'Statut de décision invalide.',
+      );
+    }
+
+    final artisanId = _idConnecte();
+    final rows = await _client
+        .from('demandes')
+        .update({'statut': statut})
+        .eq('id_demande', idDemande)
+        .eq('artisan_id', artisanId)
+        .eq('statut', Demande.enAttente)
+        .select(
+          'id_demande, date_demande, date_intervention, statut, description, artisan_id, client_id',
+        );
+
+    if (rows.isEmpty) {
+      final existing = await _client
+          .from('demandes')
+          .select('statut')
+          .eq('id_demande', idDemande)
+          .eq('artisan_id', artisanId)
+          .maybeSingle();
+      if (existing == null) {
+        throw StateError(
+          'Aucune demande accessible trouvée pour cet artisan. '
+          'Vérifiez son identifiant et les règles RLS de lecture.',
+        );
+      }
+
+      final currentStatus = existing['statut']?.toString() ?? 'inconnu';
+      if (currentStatus != Demande.enAttente) {
+        throw StateError(
+          'Cette demande n’est plus en attente (statut actuel : '
+          '$currentStatus).',
+        );
+      }
+      throw StateError(
+        'Supabase n’a modifié aucune ligne. Vérifiez les règles RLS '
+        'autorisant cet artisan à modifier la demande.',
+      );
+    }
+    if (rows.length > 1) {
+      throw StateError(
+        'Plusieurs demandes ont été modifiées pour cet identifiant.',
+      );
+    }
+
+    return Demande.fromMap(Map<String, dynamic>.from(rows.single));
+  }
+
+  /// Enregistre une notification destinée au client lié à une décision confirmée.
+  ///
+  /// L'appelant ne doit appeler cette méthode qu'après une mise à jour réussie.
+  Future<void> notifierClientDecision(Demande demande) async {
+    final contenu = switch (demande.statut) {
+      Demande.enCours => 'Votre demande a été acceptée par l’artisan.',
+      Demande.refusee => 'Votre demande a été refusée par l’artisan.',
+      _ => throw ArgumentError.value(
+        demande.statut,
+        'demande.statut',
+        'Seules les décisions finales peuvent être notifiées.',
+      ),
+    };
+
+    final existing = await _client
+        .from('notifications')
+        .select('id_notification')
+        .eq('demande_id', demande.idDemande)
+        .eq('client_id', demande.clientId)
+        .eq('contenu', contenu)
+        .limit(1)
+        .maybeSingle();
+    if (existing != null) return;
+
+    await _client.from('notifications').insert({
+      'contenu': contenu,
+      'lu': false,
+      'demande_id': demande.idDemande,
+      'client_id': demande.clientId,
     });
   }
 
