@@ -18,6 +18,12 @@ import '../reviews/reviews_page.dart';
 
 const Color _kSuccess = Color(0xFF1E8E5A);
 
+int? _metierIdFromRow(Map<String, dynamic> row) {
+  final value = row['id_metier'];
+  if (value is num) return value.toInt();
+  return int.tryParse(value?.toString() ?? '');
+}
+
 /// Écran "Mon Profil" de l'artisan, connecté aux tables Supabase
 /// `utilisateurs`, `artisans`, `artisan_metiers`, `metiers`, `demandes`,
 /// `devis` (lecture sécurisée) et `evaluations`, ainsi qu'au bucket Storage `avatars`.
@@ -237,8 +243,9 @@ class _ProfilePageState extends State<ProfilePage> {
 
   List<String> get _selectedMetierNames => [
     for (final m in _allMetiers)
-      if (_selectedMetierIds.contains((m['id_metier'] as num).toInt()))
-        (m['nom_metier']?.toString() ?? ''),
+      if (_metierIdFromRow(m) case final int id)
+        if (_selectedMetierIds.contains(id))
+          (m['nom_metier']?.toString() ?? ''),
   ].where((name) => name.isNotEmpty).toList();
 
   Future<void> _showPhotoSourceSheet() async {
@@ -1042,35 +1049,30 @@ class _ProfilePageState extends State<ProfilePage> {
                 runSpacing: 6,
                 children: [
                   for (final m in _allMetiers)
-                    FilterChip(
-                      label: Text(m['nom_metier']?.toString() ?? ''),
-                      selected: _selectedMetierIds.contains(
-                        (m['id_metier'] as num).toInt(),
+                    if (_metierIdFromRow(m) case final int id)
+                      FilterChip(
+                        label: Text(m['nom_metier']?.toString() ?? ''),
+                        selected: _selectedMetierIds.contains(id),
+                        selectedColor: AppTheme.lightOrangeSurface,
+                        checkmarkColor: AppTheme.primaryOrange,
+                        labelStyle: TextStyle(
+                          color: _selectedMetierIds.contains(id)
+                              ? AppTheme.primaryOrange
+                              : AppTheme.navyBlue,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 12.5,
+                        ),
+                        side: const BorderSide(color: AppTheme.lightGrayBorder),
+                        onSelected: (selected) {
+                          setState(() {
+                            if (selected) {
+                              _selectedMetierIds.add(id);
+                            } else {
+                              _selectedMetierIds.remove(id);
+                            }
+                          });
+                        },
                       ),
-                      selectedColor: AppTheme.lightOrangeSurface,
-                      checkmarkColor: AppTheme.primaryOrange,
-                      labelStyle: TextStyle(
-                        color:
-                            _selectedMetierIds.contains(
-                              (m['id_metier'] as num).toInt(),
-                            )
-                            ? AppTheme.primaryOrange
-                            : AppTheme.navyBlue,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 12.5,
-                      ),
-                      side: const BorderSide(color: AppTheme.lightGrayBorder),
-                      onSelected: (selected) {
-                        final id = (m['id_metier'] as num).toInt();
-                        setState(() {
-                          if (selected) {
-                            _selectedMetierIds.add(id);
-                          } else {
-                            _selectedMetierIds.remove(id);
-                          }
-                        });
-                      },
-                    ),
                 ],
               ),
             const SizedBox(height: 10),
@@ -1099,11 +1101,16 @@ class _ProfilePageState extends State<ProfilePage> {
                 ),
                 const SizedBox(width: 8),
                 SizedBox(
+                  width: 104,
                   height: 40,
                   child: ElevatedButton.icon(
                     onPressed: (_addingMetier || _saving)
                         ? null
                         : _addNewMetier,
+                    style: ElevatedButton.styleFrom(
+                      minimumSize: const Size(104, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
                     icon: _addingMetier
                         ? const SizedBox(
                             width: 16,
@@ -1367,7 +1374,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
     ])
       k: TextEditingController(text: widget.profile[k]?.toString() ?? ''),
   };
-  late String? _photoUrl = widget.profile['photo_profil'] as String?;
+  late String? _photoUrl = widget.profile['photo_profil']?.toString();
   late bool _dispo = widget.profile['disponibilite'] != false;
   bool _saving = false;
   bool _uploading = false;
@@ -1375,6 +1382,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
   final Set<int> _initialMetierIds = <int>{};
   final Set<int> _selectedMetierIds = <int>{};
   bool _loadingMetiers = true;
+  String? _metierLoadError;
   final TextEditingController _newMetierCtrl = TextEditingController();
   bool _addingMetier = false;
 
@@ -1413,6 +1421,8 @@ class _EditProfilePageState extends State<EditProfilePage> {
         ];
         _selectedMetierIds.add(metier.idMetier);
         _initialMetierIds.add(metier.idMetier);
+        _loadingMetiers = false;
+        _metierLoadError = null;
         _newMetierCtrl.clear();
       });
       showSnack(context, 'Métier "${metier.nomMetier}" ajouté et associé.');
@@ -1430,6 +1440,12 @@ class _EditProfilePageState extends State<EditProfilePage> {
   }
 
   Future<void> _loadMetiers() async {
+    if (mounted) {
+      setState(() {
+        _loadingMetiers = true;
+        _metierLoadError = null;
+      });
+    }
     try {
       final uid = requireUid();
       final results = await Future.wait<List<dynamic>>([
@@ -1454,7 +1470,12 @@ class _EditProfilePageState extends State<EditProfilePage> {
         _loadingMetiers = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _loadingMetiers = false);
+      if (mounted) {
+        setState(() {
+          _loadingMetiers = false;
+          _metierLoadError = 'Impossible de charger les métiers.';
+        });
+      }
     }
   }
 
@@ -1474,9 +1495,10 @@ class _EditProfilePageState extends State<EditProfilePage> {
         maxWidth: 800,
         imageQuality: 80,
       );
-      if (x == null) return;
+      if (x == null || !mounted) return;
       setState(() => _uploading = true);
       final bytes = await x.readAsBytes();
+      if (!mounted || bytes.isEmpty) return;
       final path = '${requireUid()}.jpg';
       final storage = db.storage.from(kAvatarBucket);
       await storage.uploadBinary(
@@ -1486,6 +1508,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
       );
       final url =
           '${storage.getPublicUrl(path)}?v=${DateTime.now().millisecondsSinceEpoch}';
+      if (!mounted) return;
       setState(() => _photoUrl = url);
     } catch (e) {
       if (mounted) showSnack(context, 'Upload de la photo impossible : $e');
@@ -1646,6 +1669,20 @@ class _EditProfilePageState extends State<EditProfilePage> {
                 padding: EdgeInsets.symmetric(vertical: 8),
                 child: LinearProgressIndicator(color: AppTheme.primaryOrange),
               )
+            else if (_metierLoadError != null)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _metierLoadError!,
+                    style: const TextStyle(color: AppTheme.errorColor),
+                  ),
+                  TextButton(
+                    onPressed: _loadingMetiers ? null : _loadMetiers,
+                    child: const Text('Réessayer'),
+                  ),
+                ],
+              )
             else if (_allMetiers.isEmpty)
               const Padding(
                 padding: EdgeInsets.only(bottom: 8),
@@ -1660,24 +1697,22 @@ class _EditProfilePageState extends State<EditProfilePage> {
                 runSpacing: 6,
                 children: [
                   for (final m in _allMetiers)
-                    FilterChip(
-                      label: Text(m['nom_metier']?.toString() ?? ''),
-                      selected: _selectedMetierIds.contains(
-                        (m['id_metier'] as num).toInt(),
+                    if (_metierIdFromRow(m) case final int id)
+                      FilterChip(
+                        label: Text(m['nom_metier']?.toString() ?? ''),
+                        selected: _selectedMetierIds.contains(id),
+                        selectedColor: AppTheme.lightOrangeSurface,
+                        checkmarkColor: AppTheme.primaryOrange,
+                        onSelected: (selected) {
+                          setState(() {
+                            if (selected) {
+                              _selectedMetierIds.add(id);
+                            } else {
+                              _selectedMetierIds.remove(id);
+                            }
+                          });
+                        },
                       ),
-                      selectedColor: AppTheme.lightOrangeSurface,
-                      checkmarkColor: AppTheme.primaryOrange,
-                      onSelected: (selected) {
-                        final id = (m['id_metier'] as num).toInt();
-                        setState(() {
-                          if (selected) {
-                            _selectedMetierIds.add(id);
-                          } else {
-                            _selectedMetierIds.remove(id);
-                          }
-                        });
-                      },
-                    ),
                 ],
               ),
             const SizedBox(height: 10),
@@ -1706,11 +1741,16 @@ class _EditProfilePageState extends State<EditProfilePage> {
                 ),
                 const SizedBox(width: 8),
                 SizedBox(
+                  width: 104,
                   height: 40,
                   child: ElevatedButton.icon(
                     onPressed: (_addingMetier || _saving)
                         ? null
                         : _addNewMetier,
+                    style: ElevatedButton.styleFrom(
+                      minimumSize: const Size(104, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
                     icon: _addingMetier
                         ? const SizedBox(
                             width: 16,

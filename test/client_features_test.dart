@@ -2,6 +2,10 @@ import 'package:flutter_test/flutter_test.dart' hide Evaluation;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fix_it/core/theme/app_theme.dart';
+import 'package:fix_it/features/artisan/artisan_data.dart'
+    show AsyncView, AsyncViewState;
+import 'package:fix_it/features/artisan/profile/profile_page.dart'
+    show EditProfilePage;
 import 'package:fix_it/features/client/devis/devis_page.dart';
 import 'package:fix_it/features/client/evaluations/evaluation_page.dart';
 import 'package:fix_it/features/client/messages/messages_page.dart';
@@ -106,6 +110,41 @@ void main() {
   });
 
   group('Client pages without demo data', () {
+    testWidgets('AsyncView reload updates its future without setState errors',
+        (tester) async {
+      final key = GlobalKey<AsyncViewState<int>>();
+      var loadCount = 0;
+
+      Future<int> load() async => ++loadCount;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AsyncView<int>(
+              key: key,
+              load: load,
+              isEmpty: (_) => false,
+              builder: (context, value, reload) => Column(
+                children: [
+                  Text('$value'),
+                  TextButton(onPressed: reload, child: const Text('Reload')),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1'), findsOneWidget);
+
+      await tester.tap(find.text('Reload'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(loadCount, 2);
+      expect(find.text('2'), findsOneWidget);
+    });
+
     testWidgets('DevisPage requires authentication instead of showing mock data',
         (tester) async {
       await tester.pumpWidget(
@@ -164,5 +203,29 @@ void main() {
       expect(find.text('Connexion requise'), findsOneWidget);
       expect(find.text('Youssef Alami'), findsNothing);
     });
+
+    testWidgets(
+      'EditProfilePage builds without layout exceptions',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const EditProfilePage(profile: {'nom': 'Artisan'}),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('Modifier mes informations'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text('Mes métiers'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text('Mes métiers'), findsOneWidget);
+      },
+    );
   });
 }
